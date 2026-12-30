@@ -47,7 +47,7 @@ Your hand shape chooses the action. Moving your hand gives the direction.
 
 Zoom and scroll act on the window under the mouse pointer.
 
-While it runs, a tiny window shows your hand. Drag it to move it, use the wheel to resize it, click it to pause, right-click it to quit. The border is gray when no hand is seen, white when a hand is seen, green while tracking and yellow when paused.
+While it runs, the only window is a tiny one that shows your hand. It appears a few seconds after you start. Drag it to move it, use the wheel to resize it, click it to pause, right-click it to quit. The border is gray when no hand is seen, white when a hand is seen, green while tracking and yellow when paused.
 
 ## Privacy
 

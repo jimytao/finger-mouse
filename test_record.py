@@ -1,7 +1,9 @@
 """用一个会看提示的“模拟用户”走完整个录制流程。运行：.venv\\Scripts\\python.exe test_record.py"""
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -73,6 +75,18 @@ class Camera:
 
 
 class Startup(unittest.TestCase):
+    def test_problems_pop_up_without_a_console(self):
+        def fail(error):
+            raise error
+
+        for error, text in ((SystemExit("no camera"), "no camera"), (ValueError("boom"), "boom")):
+            for console in (False, True):
+                shown = []
+                with mock.patch.object(preview, "main", lambda: fail(error)), \
+                        mock.patch.object(sys, "stderr", sys.stderr if console else None):
+                    self.assertRaises(type(error), preview.run, shown.append)
+                self.assertEqual([text in s for s in shown], [] if console else [True])
+
     def test_language_order(self):
         zh, en = 0x0804, 0x0409
         self.assertEqual(lang.pick([], {}, zh), "zh")

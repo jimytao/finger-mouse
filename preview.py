@@ -3,9 +3,11 @@
 画面只在本机内存里处理，不保存。录制时只保存关节坐标。
 """
 import argparse
+import ctypes
 import json
 import sys
 import time
+import traceback
 from collections import deque
 from pathlib import Path
 
@@ -436,5 +438,24 @@ def main():
     print(T(f"已退出：{why}。{stats}", f"Exited: {why}. {stats}"))
 
 
+def popup(text):
+    ctypes.windll.user32.MessageBoxW(None, text, WINDOW, 0x30 | 0x10000)      # 警告图标 | 放到最前
+
+
+def run(show=popup):
+    """没有命令窗口时（用 pythonw 打开），出错改用弹窗告诉用户，不然会毫无反应。"""
+    if sys.stderr is not None:
+        return main()
+    try:
+        main()
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            show(e.code)
+        raise
+    except Exception:
+        show(T("程序出错了：", "Something went wrong:") + "\n\n" + traceback.format_exc()[-1500:])
+        raise
+
+
 if __name__ == "__main__":
-    main()
+    run()
