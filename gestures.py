@@ -27,7 +27,13 @@ CLICK = "click"              # 大拇指按一下
 VOICE, PLAY = "voice", "play"                # 语音输入 / 播放暂停
 
 # ---- 可以调的参数 ----
-START_HOLD = 0.5         # 张开手掌停多久开始识别（秒）
+START_HOLD = 0.35        # 张开手掌多久开始识别（秒）
+START_SLOW = 0.6         # 手掌歪着，或者刚握拳停止后的 RESTART_GAP 秒内，要张开这么久，免得误开始
+START_UPRIGHT = 0.55     # 指根比手腕高出这么多（手掌长度）才算竖着
+RESTART_GAP = 2.0
+START_SPEED = 2.5        # 张开手掌时，手移动得比这快就算在晃手（手掌长度/秒）
+START_WAVE = 0.5         # 晃手也算数，因为人会晃手示意“看这里”，但只按这个比例计时
+START_JITTER = 4         # 先扣掉这么多像素的抖动。手离得远时，一两个像素看起来就像在动
 FIST_HOLD = 0.15         # 握拳保持多久停止识别（秒）
 LOST_TIMEOUT = 1.0       # 手离开画面多久就停止识别（秒）
 IDLE_TIMEOUT = 15.0      # 多久没做手势就停止识别（秒）
@@ -138,12 +144,13 @@ class HandGestures:
         self.tight = 1.0             # 这次捏住期间，两指最近时的距离
         self.pose, self.pose_since = OTHER, 0.0    # 已经稳定下来的手形
         self._candidate = (OTHER, 0.0)
+        self.open_at = self.stopped_at = -1e9      # 上次看张开手掌、上次握拳停止的时间
         self._sleep()
 
     def _sleep(self):
         self.active = False
         self.last_action = None
-        self.open_since = None
+        self.open_for = 0.0          # 手掌已经张开了多久
         self.drag = None             # 捏住拖动的状态
         self.swipe = None            # 正在挥动的状态
         self.pending = None          # 挥完了，等手形确认：(时间, 方向, 起点x, 幅度)
@@ -158,7 +165,8 @@ class HandGestures:
         world = np.asarray(world, float)
         if self.last_seen is not None and t - self.last_seen > 0.25:
             self.hist.clear()        # 中间断过，不能拿断开前后的位置算速度
-            self.drag = self.swipe = self.pending = self.repeat = self.aim = self.open_since = None
+            self.drag = self.swipe = self.pending = self.repeat = self.aim = None
+            self.open_for = 0.0
         self.last_seen = t
 
         self.sizes.append(palm_size(pts))
@@ -184,6 +192,7 @@ class HandGestures:
 
         if self.pose == FIST and t - self.pose_since >= FIST_HOLD:
             self._sleep()
+            self.stopped_at = t
             return [(STOP, 0.0)]
         events = self._drag(t) + self._swipe(t) + self._sign(t) + self._point(t)
         if events or self.pose in (PINCH, TWO, POINT):
@@ -255,14 +264,19 @@ class HandGestures:
     def _try_start(self, t, pts, size):
         old, new = self._at(0.1), self.hist[-1]
         dt = new[0] - old[0]
-        moving = dt > 0 and math.hypot(new[3] - old[3], new[4] - old[4]) / size / dt > 1.0
-        facing = np.linalg.norm(pts[PINKY_MCP] - pts[INDEX_MCP]) > 0.45 * size
-        if self.pose != OPEN or not facing or moving:
-            self.open_since = None
+        moved = max(math.hypot(new[3] - old[3], new[4] - old[4]) - START_JITTER, 0.0)
+        facing = np.linalg.norm(pts[PINKY_MCP] - pts[INDEX_MCP]) > 0.4 * size
+        frame, self.open_at = t - self.open_at, t
+        if frame > 0.25:
+            frame = 0.0
+        if self.raw != OPEN or not facing:
+            self.open_for = max(self.open_for - 2 * frame, 0.0)     # 偶尔一帧认错不用从头来
             return []
-        if self.open_since is None:
-            self.open_since = t
-        if t - self.open_since < START_HOLD:
+        waving = dt <= 0 or moved / size / dt > START_SPEED
+        self.open_for += frame * (START_WAVE if waving else 1.0)
+        upright = pts[WRIST][1] - pts[MIDDLE_MCP][1] > START_UPRIGHT * size
+        quick = upright and t - self.stopped_at >= RESTART_GAP
+        if self.open_for < (START_HOLD if quick else START_SLOW):
             return []
         self._sleep()
         self.active, self.last_action = True, t

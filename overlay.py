@@ -15,7 +15,7 @@ ICONS = {g.START: "✓", g.STOP: "✕", g.NEXT_WINDOW: "→", g.PREV_WINDOW: "�
          g.CLICK: "●", g.VOICE: "🎤", g.PLAY: "⏯"}
 HELP = T("拖动：移动　滚轮：大小\n单击：暂停/继续　右键：退出",
          "Drag: move   Wheel: resize\nClick: pause/resume   Right-click: quit")
-GREY, WHITE, GREEN, AMBER, BACK = "#666666", "#dddddd", "#4fd86a", "#ffc83d", "#1c1c1c"
+GREY, WHITE, GREEN, AMBER, BACK, READY = "#666666", "#dddddd", "#4fd86a", "#ffc83d", "#1c1c1c", "#1f7a35"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.FindWindowW.restype = user32.GetAncestor.restype = wintypes.HWND
@@ -49,7 +49,7 @@ class Mini:
         self.bones, self.settings = bones, settings
         self.paused = self.closed = False
         self.drag = self.tip = None
-        self.icon, self.icon_until, self.raised = "", 0.0, -1e9
+        self.icon, self.icon_until, self.raised, self.ready_until = "", 0.0, -1e9, 0.0
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.overrideredirect(True)
@@ -157,11 +157,14 @@ class Mini:
         """画出这一帧。返回 False 表示用户要退出。"""
         for name, value in events:
             icon = ("＋" if value > 0 else "－") if name == g.ZOOM else ICONS.get(name)
+            if name == g.START:
+                self.ready_until = t + 0.4       # 整个小窗闪一下绿色：可以用了
             if icon:
                 self.icon, self.icon_until = icon, t + 0.8
         active = any(hand.active for _, hand in seen)
         c, w, h = self.canvas, self.w, self.h
         c.delete("all")
+        c.config(bg=READY if t < self.ready_until and not self.paused else BACK)
         sx, sy = w / frame_size[0], h / frame_size[1]
         for _, hand in seen:
             p = hand.pts * [sx, sy]

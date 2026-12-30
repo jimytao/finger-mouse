@@ -34,10 +34,10 @@ Your hand shape chooses the action. Moving your hand gives the direction.
 
 | Action | Gesture |
 |---|---|
-| Start tracking | Open palm, hold for half a second |
+| Start tracking | Open palm, fastest with fingers up, waving is fine |
 | Stop tracking | Make a fist |
 | Scroll | Pinch thumb and index finger, drag up or down |
-| Zoom | Open both palms for half a second, pinch with both, then pull apart or move together |
+| Zoom | Open both palms, pinch with both, then pull apart or move together |
 | Move the mouse | Point with your index finger only. Slow is precise, fast goes far |
 | Click | Keep pointing, open your thumb, then press it back in. Twice for a double click |
 | Switch window | Index and middle finger together, swipe left or right. Stay at the side to keep switching |
@@ -47,7 +47,7 @@ Your hand shape chooses the action. Moving your hand gives the direction.
 
 Zoom and scroll act on the window under the mouse pointer.
 
-While it runs, the only window is a tiny one that shows your hand. It appears a few seconds after you start. Drag it to move it, use the wheel to resize it, click it to pause, right-click it to quit. The border is gray when no hand is seen, white when a hand is seen, green while tracking and yellow when paused.
+While it runs, the only window is a tiny one that shows your hand. It appears a few seconds after you start. Drag it to move it, use the wheel to resize it, click it to pause, right-click it to quit. The border is gray when no hand is seen, white when a hand is seen, green while tracking (it flashes green when you can start) and yellow when paused.
 
 ## Privacy
 

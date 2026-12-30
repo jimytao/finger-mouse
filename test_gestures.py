@@ -1,6 +1,8 @@
 """用模拟的三维手来检查手势逻辑。运行：.venv\\Scripts\\python.exe test_gestures.py"""
 import unittest
 
+import numpy as np
+
 import gestures as g
 from sim import call, fist, hold, path, pinched, point, pose, thumb_up, two, views
 
@@ -269,6 +271,45 @@ class Gestures(unittest.TestCase):
     def test_bending_the_pointing_finger_briefly_does_not_stop(self):
         p, bent = point(press=1), pose(index=.57, middle=1, ring=1, pinky=1, pinch=1)
         self.check(BEGIN + path(O, (.3, p), (.8, p), (.15, bent), (.3, bent), (.15, p), (.5, p)), g.START)
+
+    def start_time(self, frames, distance, noise=1.5):
+        """带摄像头像素抖动，返回什么时候开始识别；没开始就是 None。"""
+        tracker, rng = g.Tracker(), np.random.default_rng(3)
+        for t, pts, world in views(frames, distance):
+            for *_, events in tracker.update(t, [("Right", .9, pts + rng.normal(0, noise, pts.shape), world)]):
+                if any(name == g.START for name, _ in events):
+                    return t
+        return None
+
+    def test_starts_quickly_near_and_far(self):
+        for d in (.25, .5, 1, 2, 3):
+            self.assertLess(self.start_time(path(pose(y=.15 * d), (.4, O), (2, O)), d) or 99, .85, d)
+
+    def test_starts_while_waving(self):
+        """人会晃手示意“看这里”，越晃越认不出来就反了。"""
+        a, b = pose(x=-.07), pose(x=.07)
+        for d in (.4, .8, 1.5):
+            self.assertLess(self.start_time(path(a, *[(.2, b), (.2, a)] * 5), d) or 99, .9, d)
+
+    def test_tilted_palm_needs_longer(self):
+        """歪着的手掌也能开始，只是要多等一会儿：平时放松的手常常是歪着张开的。"""
+        def tilted(seconds):
+            frames = []
+            for t, pts, world in views(hold(seconds), .5):
+                x, y = pts[:, 0] - 320, pts[:, 1] - 240
+                a = np.radians(80)
+                pts = np.stack([320 + x * np.cos(a) - y * np.sin(a), 240 + x * np.sin(a) + y * np.cos(a)], axis=1)
+                frames.append((t, pts, world))
+            tracker = g.Tracker()
+            return [name for t, pts, world in frames
+                    for *_, events in tracker.update(t, [("Right", .9, pts, world)]) for name, _ in events]
+
+        self.assertEqual(tilted(.5), [])
+        self.assertEqual(tilted(1), [g.START])
+
+    def test_letting_go_after_fist_does_not_restart(self):
+        away = pose(index=.4, middle=.5, ring=.6, pinky=.6, y=.3, pitch=30)
+        self.check(BEGIN + path(O, (.2, fist()), (.5, fist()), (.15, O), (.25, O), (.3, away), (1, away)), g.START, g.STOP)
 
     def test_long_press_is_one_click(self):
         p, q = point(), point(press=1)

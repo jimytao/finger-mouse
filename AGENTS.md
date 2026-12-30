@@ -101,7 +101,7 @@ $link.Save()
 Tell the person, in a few lines:
 
 - **Start:** double-click the shortcut, or `control.bat` in the folder. The tiny window appears after a few seconds. There is no other window; problems are shown in a message box. To practise without controlling anything, open `start.bat`.
-- **First gestures:** open palm for half a second starts tracking, a fist stops it, and pinching thumb and index finger and dragging scrolls. The full table is in [README.md](README.md).
+- **First gestures:** an open palm starts tracking and the tiny window flashes green, a fist stops it, and pinching thumb and index finger and dragging scrolls. The full table is in [README.md](README.md).
 - **The tiny window in the corner:** click pauses, right-click quits, drag moves it, the wheel resizes it.
 - **Language:** it follows Windows. To fix it, put `"lang": "en"` or `"lang": "zh"` in `settings.json` in the folder, for example `{"lang": "zh"}`.
 - **Remove it:** delete the folder and the shortcut. If you installed `uv` for this, `winget uninstall --id astral-sh.uv` removes it.
@@ -116,7 +116,7 @@ Tell the person, in a few lines:
 | Below 15 fps | Turn on more light, since webcams slow down in the dark, and close heavy programs |
 | `uv` is not found after installing | Open a new PowerShell window |
 | Installing packages fails | Check the network or proxy, then run step 5 again. It is safe to repeat |
-| Gestures do nothing | The hand must be fully in the picture. Hold an open palm for half a second first; the small window turns green |
+| Gestures do nothing | The hand must be fully in the picture. Show an open palm first; the small window turns green |
 | Gestures do nothing in one program | Windows blocks input to programs that run as administrator. Use a normal program |
 
 ## If you are asked to change the code
