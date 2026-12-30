@@ -8,7 +8,18 @@ Control Windows with hand gestures and an ordinary webcam. I made it to watch le
 
 The hand movements in the demo are real recordings, recognized by this program. The computer screen is a mock-up. [Full video](docs/demo.mp4)
 
-## Install
+## Install with an AI assistant
+
+If you use an AI assistant that can run commands on your computer, such as Claude Code, Codex or Cursor, paste this:
+
+```text
+Read https://raw.githubusercontent.com/jimytao/finger-mouse/main/AGENTS.md
+and install Finger Mouse on this computer for me, following that guide.
+```
+
+It asks you a few things, such as which folder to use, and does the rest, including Python.
+
+## Install by hand
 
 You need Windows 10 or 11, a webcam, and [Python 3.12 or newer](https://www.python.org/downloads/) or [uv](https://docs.astral.sh/uv/). When you install Python, tick **Add python.exe to PATH**.
 

@@ -4,6 +4,23 @@
 
 用摄像头识别手势来控制 Windows。
 
+## 让 AI 帮你装
+
+如果你在用能在电脑上执行命令的 AI 助手（比如 Claude Code、Codex、Cursor），把这段话发给它：
+
+```text
+请阅读 https://raw.githubusercontent.com/jimytao/finger-mouse/main/AGENTS.md
+按照里面的步骤，在这台电脑上帮我装好 Finger Mouse。
+```
+
+它会问你几个问题，比如装在哪个文件夹，其他的包括 Python 都由它来装。
+
+## 自己装
+
+先装好 [Python 3.12 或更新的版本](https://www.python.org/downloads/)，安装时勾选 **Add python.exe to PATH**。然后下载 ZIP 并解压，双击 `control.bat`，第一次会自动安装，约 400 MB。
+
+## 怎么用
+
 - 双击 `control.bat`：真的控制电脑。会有个迷你小窗：拖动=移动，滚轮=大小，单击=暂停/继续，右键=退出
 - 双击 `start.bat`：只试手势，不控制电脑；点“打开控制”就变成真的控制，按 Q 退出
 - 双击 `record.bat`：录手势，用来调准。每次都是：张开手掌 → 准备 → 做动作 → 握拳结束，全部约 1 分半
