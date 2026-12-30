@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+# hand recordings and personal settings stay on this computer
+data/
+settings.json
+/*.mp4
