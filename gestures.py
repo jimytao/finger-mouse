@@ -8,19 +8,21 @@ import math
 
 import numpy as np
 
-WRIST, THUMB_TIP, INDEX_MCP, INDEX_TIP, MIDDLE_MCP, MIDDLE_TIP, PINKY_MCP = 0, 4, 5, 8, 9, 12, 17
+WRIST, THUMB_MCP, THUMB_TIP, INDEX_MCP, INDEX_TIP, MIDDLE_MCP, MIDDLE_TIP, PINKY_MCP = 0, 2, 4, 5, 8, 9, 12, 17
 MCPS = [5, 9, 13, 17]
+TIPS = [8, 12, 16, 20]
 
 # 手形
 OPEN, FIST, PINCH, TWO, POINT = "open", "fist", "pinch", "two", "point"
 CALL, THUMB, OTHER = "call", "thumb", "other"
+THUMB_LEFT, THUMB_RIGHT = "thumb_left", "thumb_right"    # 画面里的左右，画面是镜像的，所以就是用户自己的左右
 
 # 事件：每个事件是 (名字, 数值)，只有滚动、缩放、移动和停住鼠标用到数值
 START, STOP = "start", "stop"
 SCROLL = "scroll"            # 捏住拖动，数值 = (右移, 下移)：这一帧页面该跟着手走多少（手掌长度）。已按方向锁处理过
 PAN = "pan"                  # 同一次拖动，不锁方向的移动，数值同上。在地图里用它拖地图
 DRAG_START, DRAG_END = "drag_start", "drag_end"   # 捏住后真的开始拖了 / 拖过以后松开了
-PAGE_NEXT, PAGE_PREV = "page_next", "page_prev"   # 张开手掌往左挥 = 下一页，往右挥 = 上一页（内容跟着手走）
+PAGE_NEXT, PAGE_PREV = "page_next", "page_prev"   # 大拇指往右指 = 下一个，往左指 = 上一个，和键盘的左右箭头一致
 NEXT_WINDOW, PREV_WINDOW = "next_window", "prev_window"
 DESKTOP = "desktop"          # 全部最小化，再来一次就恢复
 ZOOM = "zoom"                # 双手缩放，数值 = 两手拉开了多少个手掌，靠近是负数
@@ -38,17 +40,32 @@ START_SPEED = 2.5        # 张开手掌时，手移动得比这快就算在晃�
 START_WAVE = 0.5         # 晃手也算数，因为人会晃手示意“看这里”，但只按这个比例计时
 START_JITTER = 4         # 先扣掉这么多像素的抖动。手离得远时，一两个像素看起来就像在动
 FIST_HOLD = 0.15         # 握拳保持多久停止识别（秒）
+FIST_BACK = 0.3          # 手背朝镜头的握拳要保持这么久：看得没那么准，手指合拢的途中也会有一瞬间像它（秒）
+FIST_AFTER_THUMB = 0.4   # 刚伸过大拇指时要握这么久：转手腕、张开手的途中会有一瞬间像握拳（秒）
 LOST_TIMEOUT = 1.0       # 手离开画面多久就停止识别（秒）
 IDLE_TIMEOUT = 15.0      # 多久没做手势就停止识别（秒）
 
 STRAIGHT = 0.65          # 手指伸直程度高于它算“伸直”（1 伸直，0 完全弯曲）
 FOLDED = 0.45            # 低于它算“收起”
 FIST_LEVEL = 0.30        # 四指平均低于它，而且食指也收紧，算“握拳”
+# 手背朝镜头握拳：看不到手指怎么弯，模型会以为没收紧，但画面里指尖都贴着指根。
+# 实测伸直程度平均 0.23~0.38，指尖离指根 0.08~0.35；真的捏住时其他手指是张开的，这样的样子最多闪过 0.1 秒
+BACK_FINGERS = (0.18, 0.42)   # 四指平均伸直程度在这之间。更低的由上面的 FIST_LEVEL 管
+BACK_FINGER = 0.55       # 没有一根比这直
+BACK_CURL = 0.40         # 指尖离指根平均不超过这么远（手掌长度）
+BACK_TURN = 0.3          # 手背要确实朝着镜头。实测手背 0.55~0.7，手心 -0.5 以下
+BACK_GAP = 0.52          # 大拇指也收着：拇指尖离食指尖不超过这么远
 PINCH_SAG = 0.35         # 捏住后其他手指比捏时弯了这么多，说明手已经放松，算“松开”
 PINKY_UP = 0.40          # “打电话”：小指伸直高于它，而且比其他三指直 PINKY_LEAD 以上。
 PINKY_LEAD = 0.30        # 实测真握拳时小指低于 0.14，最多只比其他指直 0.08
-THUMB_UP = 0.45          # “竖大拇指”：拇指尖比食指根高出这么多（手掌长度）。实测握拳时不超过 0.35
-SIGN_HOLD = 0.5          # 打电话、竖大拇指要停多久（秒）
+# 伸出大拇指（往上、左、右）。手背朝镜头时，收着的四指会显得没收紧，大拇指也是斜的，所以不能只按握拳的标准
+THUMB_FINGERS = 0.42     # 四指平均伸直程度低于它，而且没有一根超过 THUMB_FINGER。实测手背朝镜头时约 0.24~0.38
+THUMB_FINGER = 0.50
+THUMB_CURL = 0.50        # 画面里四指的指尖离各自指根平均不超过这么远（手掌长度）。实测 0.1~0.45，张开手约 0.75
+THUMB_GAP = 0.60         # 拇指尖离食指尖至少这么远。实测伸出时 0.66 以上，握拳时通常约 0.45
+THUMB_REACH = 0.45       # 拇指尖比食指根高出、或往旁边伸出这么多，哪边多就算指哪边
+THUMB_LEAN = 0.65        # 往旁边指时，拇指横着的长度至少是竖着的这么多倍。实测最斜 0.68，握拳时拇指翘起来约 0.45
+SIGN_HOLD = 0.5          # 打电话、伸出大拇指，要停多久（秒）
 LOOSE_INDEX = 0.48       # 拇指压着食指握拳时，食指最多翘到这么直。实测约 0.4
 INDEX_FOLDED = 0.25      # 食指低于它算收紧；捏合时食指是半弯的，比这个高
 
@@ -67,26 +84,24 @@ SCROLL_LOCK = 1.25       # 一个方向走的比另一个方向多这么多倍�
 SCROLL_UNLOCK = 0.30     # 锁住后，横着走了这么多、而主方向还没走这么多，就解锁变成自由拖动（手掌长度）。
                          # 主方向先走够了，两边都从零再算，所以顺着滚时手慢慢歪不会解锁
 
-# 张开手掌左右挥：翻页、快进快退、切歌。挥手比两指挥动更容易无意中做出来，所以要求更快、更远、更平
-PALM_SPEED = 3.0         # 最低速度（手掌长度/秒）
-PALM_SIDE = 0.90         # 至少横着挥这么远（手掌长度）
-PALM_FLAT = 2.0          # 横着走的要比竖着走的多这么多倍
-PALM_AFTER_START = 1.5   # 开始识别后这么久内不算：人常常是挥着手开始识别的（秒）
-PALM_GAP = 0.6           # 同一方向两次至少隔多久（秒）
-PALM_RETURN = 1.2        # 挥完后这么久内反方向的挥动不算，那是手在收回来（秒）
-
 SWIPE_SPEED = 2.5        # 两指挥动的最低速度（手掌长度/秒）
 SWIPE_SIDE = 0.40        # 左右挥的最小距离（手掌长度），越小越灵敏。实测误动最多 0.35
 SWIPE_VERTICAL = 0.50    # 往下挥的最小距离（手掌长度）
 REPEAT_AFTER = 0.8       # 挥到一边停住不动，多久后开始自动切下一个（秒）
 REPEAT_EVERY = 0.5       # 之后每隔多久切一个（秒）
 SWIPE_CONFIRM = 0.1      # 挥完后两指还要保持多久才算。握拳时指尖也会往下，但手形马上就变了（秒）
+SWIPE_ROOT = 0.4         # 往下挥时指根也下移了这么多（手掌长度），就不会是握拳，手形放宽一点也算
+SWIPE_DOWN_INDEX = 0.45  # 放宽后食指至少还要这么直。挥下来后两指朝着镜头，中指看起来像收着，实测食指约 0.5~0.6
+SWIPE_LOW = 1.5          # 往下挥完后这么久内，食指不够直（SWIPE_LOW_INDEX）就不当成在用鼠标，免得误点（秒）
+SWIPE_LOW_INDEX = 0.68
 SWIPE_RETURN = 1.0       # 挥完后多久内忽略其他方向，那是手在收回来（秒）
 
 
 PINCH_OTHERS = 0.35      # 刚用食指指过，要其他手指至少有一根比这直，才算捏住滚动。实测真捏约 0.92，指着时不超过 0.11
 # 点击看大拇指尖到中指根的距离（手掌长度）。实测：平时收着约 0.2，点击时先张开到 0.5~1.0，再快速按回去
-POINT_SETTLE = 0.25      # 食指伸出多久后才开始判断点击，免得刚变手形就误点（秒）
+POINT_SETTLE = 0.25      # 食指伸出多久后鼠标才开始动（秒）
+PRESS_SETTLE = 0.4       # 多久后才开始判断点击：刚伸出食指时，大拇指常会顺势快速收进来（秒）
+INDEX_DROP = 0.06        # 食指 0.12 秒内弯了这么多，是在收手指，不是在移动：鼠标停住，免得握拳时甩出去
 PRESS_DEPTH = 0.22       # 大拇指收进来这么多，算按下
 PRESS_SPEED = 4.5        # 而且要够快（手掌长度/秒）。实测真按最慢 5.7，手移动时拇指自己收拢最快 3.6
 PRESS_AGAIN = 2.7        # 刚点完半秒内的第二下常常按得浅，要求放低
@@ -152,11 +167,16 @@ class HandGestures:
         self.hist = deque()          # (t, 指根x, y, 两指尖x, y)，像素
         self.size = 1.0              # 平滑后的手掌大小（像素）
         self.fingers = None          # 四指伸直程度（平滑后）
-        self.thumb = 0.0             # 拇指尖比食指根高多少（手掌长度）
+        self.right = True            # 是不是右手，由 Tracker 告诉它
+        self.back = 0.0              # 手背朝镜头的程度，负数是手心朝镜头
+        self.back_fist = False       # 这一帧像不像手背朝镜头的握拳
+        self.curl = 1.0              # 画面里四指指尖离指根平均多远（手掌长度）
+        self.side = self.lie = np.zeros(2)   # 拇指尖离食指根、离拇指根的位移（手掌长度，右下为正）
         self.gap = 1.0               # 拇指和食指指尖的距离（手掌长度）
         self.rest_top = 0.0          # 捏住期间其他三指最直的时候
         self.pointed_at = -1e9       # 上次食指指着是什么时候
         self.wide_at = -1e9          # 两指上次明显张开是什么时候
+        self.thumb_at = -1e9         # 上次伸出大拇指（往上、左、右）是什么时候
         self.tight = 1.0             # 这次捏住期间，两指最近时的距离
         self.pose, self.pose_since = OTHER, 0.0    # 已经稳定下来的手形
         self._candidate = (OTHER, 0.0)
@@ -171,20 +191,18 @@ class HandGestures:
         self.swipe = None            # 正在挥动的状态
         self.pending = None          # 挥完了，等手形确认：(时间, 方向, 起点x, 幅度)
         self.repeat = None           # 挥到一边停住，正在连续切换
+        self.low = -1e9              # 上次往下挥完是什么时候
         self.locked = False          # 往下挥过一次后，要放下两指才能再挥
         self.aim = None              # 食指指着时的状态
-        self.signed = False          # 这次的打电话/竖大拇指已经触发过
+        self.signed = None           # 这次的打电话/大拇指手势已经触发过的是哪个手形
         self.last_swipe = (None, -1e9)
-        self.palm = None             # 张开手掌正在挥动的状态
-        self.last_page = (0, -1e9)   # 上次翻页的方向和时间
-        self.started_at = -1e9       # 这次开始识别的时间
 
     def update(self, t, pts, world):
         self.pts = pts = np.asarray(pts, float)[:, :2]
         world = np.asarray(world, float)
         if self.last_seen is not None and t - self.last_seen > 0.25:
             self.hist.clear()        # 中间断过，不能拿断开前后的位置算速度
-            self.drag = self.swipe = self.pending = self.repeat = self.aim = self.palm = None
+            self.drag = self.swipe = self.pending = self.repeat = self.aim = None
             self.open_for = 0.0
         self.last_seen = t
 
@@ -192,7 +210,11 @@ class HandGestures:
         self.size = size = float(np.median(self.sizes))
         fingers = straightness(world)
         self.gap = float(np.linalg.norm(pts[THUMB_TIP] - pts[INDEX_TIP]) / palm_size(pts))
-        self.thumb = float((pts[INDEX_MCP][1] - pts[THUMB_TIP][1]) / palm_size(pts))
+        self.curl = float(np.linalg.norm(pts[TIPS] - pts[MCPS], axis=1).mean() / palm_size(pts))
+        a, b = (pts[INDEX_MCP] - pts[WRIST]) / palm_size(pts), (pts[PINKY_MCP] - pts[WRIST]) / palm_size(pts)
+        self.back = float(a[1] * b[0] - a[0] * b[1]) * (1 if self.right else -1)
+        self.side = (pts[THUMB_TIP] - pts[INDEX_MCP]) / palm_size(pts)
+        self.lie = (pts[THUMB_TIP] - pts[THUMB_MCP]) / palm_size(pts)
         if self.fingers is None:
             self.fingers = fingers
         self.fingers = self.fingers + 0.6 * (fingers - self.fingers)
@@ -209,11 +231,15 @@ class HandGestures:
         if not self.active:
             return self._try_start(t, pts, size)
 
-        if self.pose == FIST and t - self.pose_since >= FIST_HOLD:
+        if self.pose in (THUMB, THUMB_LEFT, THUMB_RIGHT):
+            self.thumb_at = t
+        after_thumb = self.pose_since - self.thumb_at < 0.3
+        need = FIST_AFTER_THUMB if after_thumb else FIST_BACK if self.back_fist else FIST_HOLD
+        if self.pose == FIST and self.raw == FIST and t - self.pose_since >= need:
             self._sleep()
             self.stopped_at = t
             return [(STOP, 0.0)]
-        events = self._drag(t) + self._swipe(t) + self._sign(t) + self._point(t) + self._palm(t)
+        events = self._drag(t) + self._swipe(t) + self._sign(t) + self._point(t)
         if events or self.pose in (PINCH, TWO, POINT):
             self.last_action = t
         elif t - self.last_action > IDLE_TIMEOUT:
@@ -228,6 +254,10 @@ class HandGestures:
         self.rest_top = max(self.rest_top, rest) if self.pose == PINCH else rest
         if self.pose == POINT:
             self.pointed_at = self.last_seen
+        self.back_fist = (self.back > BACK_TURN and self.last_seen - self.pointed_at > 1.0 and BACK_FINGERS[0] < self.fingers.mean() < BACK_FINGERS[1]
+                          and self.fingers.max() < BACK_FINGER and self.curl < BACK_CURL and self.gap < BACK_GAP)
+        if self.back_fist:
+            return FIST
         curling = self.last_seen - self.pointed_at < 0.5 and max(middle, ring, pinky) < PINCH_OTHERS
         # 拇指压着食指握拳时，食指会翘一点，但其他三指是完全收紧的。
         # 刚用食指指过不算，免得用鼠标时手指弯一下就停了
@@ -244,8 +274,9 @@ class HandGestures:
         others = (index + middle + ring) / 3
         if pinky > PINKY_UP and pinky - others > PINKY_LEAD and max(index, middle) < 0.5:
             return CALL
-        if self.fingers.mean() < FIST_LEVEL and max(index, middle) < FOLDED and self.thumb > THUMB_UP:
-            return THUMB
+        thumb = self._thumb_out()
+        if thumb:
+            return thumb
         if self.fingers.mean() < FIST_LEVEL and pinky < PINKY_UP - 0.1 and index < INDEX_FOLDED and middle < FOLDED:
             return FIST
         slack = 0.1 if self.pose == TWO else 0.0     # 已经是这个手形时放宽一点，避免来回跳
@@ -257,6 +288,21 @@ class HandGestures:
         if self.fingers.min() > STRAIGHT - 0.1 and self.fingers.mean() > STRAIGHT:
             return OPEN
         return OTHER
+
+    def _thumb_out(self):
+        """四指收着、大拇指伸出来：返回指向哪边，不是就返回 None。"""
+        slack = 0.08 if self.pose in (THUMB, THUMB_LEFT, THUMB_RIGHT) else 0.0     # 已经是这类手形时放宽一点
+        if (self.fingers.mean() > THUMB_FINGERS + slack or self.fingers.max() > THUMB_FINGER + slack
+                or self.curl > THUMB_CURL + slack or self.gap < THUMB_GAP - slack):
+            return None
+        (right, down), (flat, tall) = self.side, self.lie
+        if max(abs(right), -down) < THUMB_REACH - slack:
+            return None
+        if -down > abs(right):
+            return THUMB
+        if abs(right) > abs(down) and flat * right > 0 and abs(flat) > (THUMB_LEAN - slack) * abs(tall):
+            return THUMB_LEFT if right < 0 else THUMB_RIGHT
+        return None
 
     def _released(self):
         """捏住以后：两指比最紧时明显分开，或者整只手松弛下来，就算松开。"""
@@ -298,7 +344,7 @@ class HandGestures:
         if self.open_for < (START_HOLD if quick else START_SLOW):
             return []
         self._sleep()
-        self.active, self.last_action, self.started_at = True, t, t
+        self.active, self.last_action = True, t
         return [(START, 0.0)]
 
     # ---- 捏住拖动：滚动，任意方向 ----
@@ -345,48 +391,18 @@ class HandGestures:
                 step[1 - main] = 0.0
         return [(SCROLL, (float(step[0]), float(step[1]))), (PAN, free)]
 
-    # ---- 张开手掌左右挥：翻页 ----
-    def _palm(self, t):
-        # 挥得快时画面会糊，手形可能有几帧认不出来，所以挥到一半允许 OTHER
-        if self.pose != OPEN and not (self.pose == OTHER and self.palm):
-            self.palm = None
-            return []
-        if t - self.started_at < PALM_AFTER_START:
-            return []
-        old, new = self._at(0.07), self.hist[-1]
-        dt = new[0] - old[0]
-        if dt < 0.01 or (self.palm is None and old[0] < self.pose_since):
-            return []
-        # 看指根，不看指尖：挥手时手指会甩
-        speed = math.hypot(new[1] - old[1], new[2] - old[2]) / self.size / dt
-        if self.palm is None:
-            if speed > PALM_SPEED:
-                self.palm = {"from": old[1:3], "peak": speed, "t": t}
-            return []
-        p = self.palm
-        p["peak"] = max(p["peak"], speed)
-        if speed > 0.4 * p["peak"] and t - p["t"] < 0.7:
-            return []
-        self.palm = None
-        dx, dy = (new[1] - p["from"][0]) / self.size, (new[2] - p["from"][1]) / self.size
-        if abs(dx) < PALM_SIDE or abs(dx) < PALM_FLAT * abs(dy):
-            return []
-        way = 1 if dx > 0 else -1
-        last_way, last_t = self.last_page
-        if t - last_t < (PALM_GAP if way == last_way else PALM_RETURN):
-            return []
-        self.last_page = (way, t)
-        return [(PAGE_PREV if way > 0 else PAGE_NEXT, 0.0)]
-
     # ---- 只伸食指：移动鼠标；大拇指按一下：点击 ----
     def _point(self, t):
+        if self._just_swiped_down(t):
+            self.aim = None
+            return []
         if self.pose != POINT:
             self.aim = None
             return []
         thumb = float(np.linalg.norm(self.pts[THUMB_TIP] - self.pts[MIDDLE_MCP]) / palm_size(self.pts))
         if self.aim is None:
             self.aim = {"smooth": Smooth(), "pos": np.zeros(2), "px": self.pts[INDEX_TIP], "at": None, "t": t, "still": 0.0, "log": deque(),
-                        "armed": self.pose_since + POINT_SETTLE, "since": None, "last": -9.0}
+                        "armed": self.pose_since + PRESS_SETTLE, "bend": deque(), "since": None, "last": -9.0}
         a = self.aim
         dt, a["t"] = t - a["t"], t
         log = a["log"]
@@ -405,8 +421,13 @@ class HandGestures:
         a["pos"] = a["pos"] + (self.pts[INDEX_TIP] - a["px"]) / self.size
         a["px"] = self.pts[INDEX_TIP]
         tip = a["smooth"](t, a["pos"])
-        # 刚伸出食指，或者大拇指正在动：记住位置但不动鼠标，之后从这里接着走
-        if a["at"] is None or self.raw != POINT or t < max(a["still"], self.pose_since + POINT_SETTLE):
+        bend = a["bend"]
+        bend.append((t, self.fingers[0]))
+        while t - bend[0][0] > 0.12:
+            bend.popleft()
+        folding = max(v for _, v in bend) - self.fingers[0] > INDEX_DROP
+        # 刚伸出食指，正在收食指，或者大拇指正在动：记住位置但不动鼠标，之后从这里接着走
+        if a["at"] is None or folding or self.raw != POINT or t < max(a["still"], self.pose_since + POINT_SETTLE):
             a["at"] = tip
             return events
         step = tip - a["at"]
@@ -472,36 +493,39 @@ class HandGestures:
             return None
         return opened
 
-    # ---- 打电话、竖大拇指：停半秒触发一次 ----
+    # ---- 打电话、大拇指往上/左/右指：停半秒触发一次 ----
+    _SIGNS = {CALL: VOICE, THUMB: PLAY, THUMB_LEFT: PAGE_PREV, THUMB_RIGHT: PAGE_NEXT}
+
     def _sign(self, t):
-        if self.pose not in (CALL, THUMB):
-            self.signed = False
+        if self.pose not in self._SIGNS:
+            self.signed = None
             return []
-        if self.signed or t - self.pose_since < SIGN_HOLD or self.raw != self.pose:
+        if self.signed == self.pose or t - self.pose_since < SIGN_HOLD or self.raw != self.pose:
             return []
-        self.signed = True
-        return [(VOICE if self.pose == CALL else PLAY, 0.0)]
+        self.signed = self.pose
+        return [(self._SIGNS[self.pose], 0.0)]
 
     # ---- 两指并拢挥动：左右换窗口，往下全部最小化 ----
     def _swipe(self, t):
         # 挥得快时画面会糊，手形可能有几帧认不出来，所以挥到一半允许 OTHER
-        if self.pose not in (TWO, OTHER):
+        busy = self.swipe or self.pending
+        if self.pose not in (TWO, OTHER) and not self._just_swiped_down(t):
             self.locked = False
-        if self.pose != TWO and not (self.pose == OTHER and (self.swipe or self.pending)):
+        if self.pose != TWO and not (self.pose in (OTHER, POINT) and busy):
             self.swipe = self.pending = self.repeat = None
             return []
         if self.locked:
             return []
         if self.pending:
-            since, way, start, reach = self.pending
+            since, way, start, reach, sunk = self.pending
             if t - since > 0.4:
                 self.pending = None
-            elif t - since >= SWIPE_CONFIRM and self.raw == TWO:
+            elif t - since >= SWIPE_CONFIRM and (self.raw == TWO or sunk and self._still_two()):
                 self.pending, self.last_swipe = None, (way, t)
                 if way[0]:
                     self.repeat = {"dir": way[0], "start": start, "reach": reach, "next": t + REPEAT_AFTER}
                 else:
-                    self.locked, self.repeat = True, None
+                    self.locked, self.repeat, self.low = True, None, t
                 return [(self._EVENTS[way], 0.0)]
             return []                # 等确认时手常会弹一下，不当成新的一挥
         again = self._keep_switching(t)
@@ -514,7 +538,7 @@ class HandGestures:
         speed = math.hypot(new[3] - old[3], new[4] - old[4]) / self.size / dt
         if self.swipe is None:
             if speed > SWIPE_SPEED:
-                self.swipe = {"from": old[3:5], "peak": speed, "t": t}
+                self.swipe = {"from": old[3:5], "root": old[2], "peak": speed, "t": t}
             return []
         s = self.swipe
         s["peak"] = max(s["peak"], speed)
@@ -529,8 +553,23 @@ class HandGestures:
         last_way, last_t = self.last_swipe
         if last_way not in (None, way) and t - last_t < SWIPE_RETURN:
             return []                # 挥完把手收回来
-        self.pending = (t, way, s["from"][0], abs(dx))
+        sunk = way == (0, 1) and (new[2] - s["root"]) / self.size > SWIPE_ROOT
+        self.pending = (t, way, s["from"][0], abs(dx), sunk)
         return []
+
+    def _still_two(self):
+        """往下挥完，两指朝着镜头时的样子：食指没收起来，无名指和小指收着。"""
+        return self.raw in (POINT, OTHER) and self.fingers[0] > SWIPE_DOWN_INDEX and self.fingers[2:].max() < FOLDED
+
+    def _just_swiped_down(self, t):
+        """正在往下挥，或者刚挥完手还没变样子：看起来像只伸食指，其实不是。"""
+        if self.pose != POINT:
+            return False
+        if self.swipe or self.pending:
+            return True
+        if self.fingers[0] > SWIPE_LOW_INDEX:
+            self.low = -1e9          # 食指真的伸直了，是在用鼠标
+        return t - self.low < SWIPE_LOW
 
     _EVENTS = {(1, 0): NEXT_WINDOW, (-1, 0): PREV_WINDOW, (0, 1): DESKTOP}
 
@@ -581,6 +620,7 @@ class Tracker:
                 self.tracks.append(match[i])
             k = match[i]
             k["votes"] = 0.95 * k["votes"] + (score if side == "Right" else -score)
+            k["hand"].right = k["votes"] >= 0
             events = k["hand"].update(t, pts, world)
             out.append(("Right" if k["votes"] >= 0 else "Left", k["hand"], events))
         both = [k["hand"] for k in self.tracks if k["hand"].active and k["hand"].pose == PINCH]

@@ -146,7 +146,10 @@ class Scenes(unittest.TestCase):
 
     def make(self, scene):
         self.sent, self.skips = [], []
-        ctl = c.Controller(lambda *a: self.sent.extend(a), lambda: (500, 400), lambda: scene, self.skips.append)
+        left, top, w, h = c.screen()
+        self.area = (left - 8, top - 8, left + w + 8, top + h - 30)       # 最大化的窗口会超出屏幕一点
+        ctl = c.Controller(lambda *a: self.sent.extend(a), lambda: (500, 400), lambda: scene, self.skips.append,
+                           lambda: (scene, self.area))
         ctl.turn(True)
         return ctl
 
@@ -155,13 +158,65 @@ class Scenes(unittest.TestCase):
         ctl.handle(0, [(g.DRAG_START, 0.0)], False, True)
         ctl.handle(.03, [(g.SCROLL, (0.0, 0.1)), (g.PAN, (0.05, 0.1))], False, True)
         ctl.handle(.06, [(g.DRAG_END, 0.0)], False, False)
-        self.assertEqual(self.sent[0], ("left", 0x2))
-        self.assertEqual(self.sent[-1], ("left", 0x4))
-        moves = [v for kind, v in self.sent if kind == "move"]
-        self.assertEqual(len(moves), 1)
-        self.assertGreater(moves[0][0], 500)
-        self.assertGreater(moves[0][1], 400)
+        self.assertEqual([kind for kind, _ in self.sent], ["move", "left", "move", "left", "move"])
+        (_, start), down, (_, end), up, (_, home) = self.sent
+        self.assertEqual((down, up), (("left", 0x2), ("left", 0x4)))
+        self.assertGreater(end[0], start[0])
+        self.assertGreater(end[1], start[1])
+        self.assert_middle(start)
+        self.assert_middle(home)
+
+    def assert_middle(self, at):
+        left, top, w, h = c.screen()
+        self.assertAlmostEqual(at[0], max(left + w / 2, left + c.MAP_PANEL), delta=.03 * w)
+        self.assertAlmostEqual(at[1], top + .54 * h, delta=.03 * h)
+
+    def test_map_can_be_dragged_the_same_way_forever(self):
+        """真实使用时遇到过：一直往右下拖，鼠标到了屏幕角落就卡住。"""
+        for way in ((.05, .05), (-.05, -.05), (0, .05), (-.05, 0)):
+            ctl, t = self.make(context.MAP), 0
+            for _ in range(3):                   # 捏三次，每次手移动 2 个手掌
+                ctl.handle(t, [(g.DRAG_START, 0.0)], False, True)
+                for _ in range(40):
+                    t += .03
+                    ctl.handle(t, [(g.SCROLL, way), (g.PAN, way)], False, True)
+                ctl.handle(t, [(g.DRAG_END, 0.0)], False, False)
+            held, at, travelled, starts = False, None, 0.0, []
+            for kind, value in self.sent:
+                if kind == "left":
+                    self.assertNotEqual(held, value == 0x2)          # 按下和松开交替
+                    held = value == 0x2
+                    starts += [at] if held else []
+                else:
+                    self.assertEqual(kind, "move")
+                    if held:
+                        travelled += abs(value[0] - at[0]) + abs(value[1] - at[1])
+                    at = value
+            self.assertFalse(held)
+            want = 3 * 40 * (abs(way[0]) + abs(way[1])) * c.DRAG_GAIN * c.user32.GetSystemMetrics(0)
+            self.assertAlmostEqual(travelled, want, delta=.02 * want)
+            for a, b in zip(starts, starts[1:]):                     # 不会被当成双击
+                self.assertGreater(abs(a[0] - b[0]), 2 * c.user32.GetSystemMetrics(36))
+            self.assert_middle(at)
+
+    def test_window_under_the_pointer_decides_not_the_front_one(self):
+        """鼠标在地图上、前台是别的窗口：以前会发滚轮，Google 地图就缩放了。"""
+        ctl = self.make(context.OTHER)
+        ctl.below = lambda: (context.MAP, self.area)
+        ctl.handle(0, [(g.DRAG_START, 0.0), (g.SCROLL, (0, .5)), (g.PAN, (0, .5))], False, True)
         self.assertNotIn("wheel", [kind for kind, _ in self.sent])
+        self.assertIn(("left", 0x2), self.sent)
+
+    def test_narrow_map_avoids_the_side_panel(self):
+        ctl = self.make(context.MAP)
+        ctl.area = (0, 0, 800, 800)
+        self.assertGreater(ctl._middle()[0], 500)
+        self.assertLess(ctl._middle()[0], 700)
+
+    def test_reading_the_real_window_works(self):
+        kind, area = context.under_pointer()
+        self.assertIn(kind, (context.MAP, context.SLIDES, context.VIDEO, context.OTHER))
+        self.assertTrue(area is None or area[0] < area[2] and area[1] < area[3])
 
     def test_pinch_scrolls_elsewhere(self):
         ctl = self.make(context.OTHER)
@@ -177,9 +232,10 @@ class Scenes(unittest.TestCase):
         ctl.handle(.2, [], False, False)
         self.assertNotIn(("left", 0x4), self.sent)          # 一两帧没看到手，先不松
         ctl.handle(.1 + c.GRAB_LOST + .05, [], False, False)
-        self.assertEqual(self.sent[-1], ("left", 0x4))
+        self.assertEqual(self.sent[-2], ("left", 0x4))
+        n = len(self.sent)
         ctl.handle(2, [(g.PAN, (0.1, 0.0))], False, False)
-        self.assertEqual(self.sent[-1], ("left", 0x4))       # 松开后不会再拖
+        self.assertEqual(len(self.sent), n)                  # 松开后不会再拖
 
     def test_left_button_is_let_go_on_stop_and_off(self):
         for last in ([(g.STOP, 0.0)], [(g.ZOOM, 0.01)], None):
@@ -191,14 +247,23 @@ class Scenes(unittest.TestCase):
                 ctl.turn(False)
             self.assertEqual(self.sent.count(("left", 0x4)), 1)
 
-    def test_palm_swipe_turns_slides_and_seeks_video(self):
+    def test_thumb_sideways_turns_slides_and_seeks_video(self):
         for scene in (context.SLIDES, context.VIDEO):
             ctl = self.make(scene)
             ctl.handle(0, [(g.PAGE_NEXT, 0.0), (g.PAGE_PREV, 0.0)], False)
             self.assertEqual(self.sent, [("down", c.RIGHT), ("up", c.RIGHT), ("down", c.LEFT), ("up", c.LEFT)])
             self.assertEqual(self.skips, [])
 
-    def test_palm_swipe_skips_tracks_elsewhere(self):
+    def test_thumb_points_the_same_way_as_the_arrow_key(self):
+        for pose, key in ((g.THUMB_RIGHT, c.RIGHT), (g.THUMB_LEFT, c.LEFT)):
+            ctl = self.make(context.VIDEO)
+            ctl.handle(0, [(g.HandGestures._SIGNS[pose], 0.0)], False)
+            self.assertEqual(self.sent, [("down", key), ("up", key)])
+            ctl = self.make(context.OTHER)
+            ctl.handle(0, [(g.HandGestures._SIGNS[pose], 0.0)], False)
+            self.assertEqual(self.skips, [key == c.RIGHT])           # True = 下一首
+
+    def test_thumb_sideways_skips_tracks_elsewhere(self):
         ctl = self.make(context.OTHER)
         ctl.handle(0, [(g.PAGE_NEXT, 0.0), (g.PAGE_PREV, 0.0)], False)
         self.assertEqual((self.sent, self.skips), ([], [True, False]))

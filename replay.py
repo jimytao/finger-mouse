@@ -10,7 +10,11 @@ import gestures as g
 from lang import T
 
 UP, DOWN, IN, OUT = "scroll_up", "scroll_down", "zoom_in", "zoom_out"
-WANT = {"drag_up": UP, "drag_down": DOWN, "swipe_right": g.NEXT_WINDOW,
+LEFT, RIGHT = "scroll_left", "scroll_right"
+WANT = {"drag_up": UP, "drag_down": DOWN, "drag_left": LEFT, "drag_right": RIGHT,
+        "thumb_left": g.PAGE_PREV, "thumb_right": g.PAGE_NEXT, "thumb_up": g.PLAY,
+        "palm_left": None, "palm_right": None,      # 张开手掌左右挥，以前是翻页，现在不该触发任何手势
+        "swipe_right": g.NEXT_WINDOW,
         "swipe_left": g.PREV_WINDOW, "swipe_down": g.DESKTOP,
         "hold_right": g.NEXT_WINDOW, "call": g.VOICE, "thumb": g.PLAY,
         "click": g.CLICK, "click2": g.CLICK, "point": None, "zoom_in": IN, "zoom_out": OUT, "idle": None}
@@ -22,6 +26,7 @@ def labels(events):
     out, moved = Counter(), Counter()
     for name, value in events:
         if name == g.SCROLL:
+            moved[RIGHT if value[0] > 0 else LEFT] += abs(value[0])
             moved[DOWN if value[1] > 0 else UP] += abs(value[1])
         elif name == g.ZOOM:
             moved[IN if value > 0 else OUT] += abs(value)
@@ -35,7 +40,7 @@ def check(path):
     """返回一行结果：做对几次，多触发了什么。"""
     take = json.loads(path.read_text(encoding="utf-8"))
     name = take["name"]                  # 例如 drag_down_left，最后一段是哪只手
-    kind = name if name == "idle" else name.rsplit("_", 1)[0]
+    kind = name if name == "idle" else name.removeprefix("far_").rsplit("_", 1)[0]      # far_ 是坐远了录的
     want, times = WANT[kind], TIMES.get(kind)
     tracker, events = g.Tracker(), []
     for row in take["rows"]:
@@ -54,7 +59,7 @@ def check(path):
         last = rep["end"]
     extra += labels(e for t, e in events if t > last)
     score = T("做对", "correct") + f" {good}/{len(take['reps'])}" if want else T("不该触发", "expect none")
-    return f"{name:20} {score:12} {T('多触发', 'extra')} {dict(extra) or T('无', 'none')}"
+    return f"{name:22} {score:12} {T('多触发', 'extra')} {dict(extra) or T('无', 'none')}"
 
 
 if __name__ == "__main__":

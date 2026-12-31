@@ -4,7 +4,7 @@ import unittest
 import numpy as np
 
 import gestures as g
-from sim import call, fist, hold, path, pinched, point, pose, thumb_up, two, views
+from sim import back, call, fist, hold, path, pinched, point, pose, thumb_side, thumb_up, two, views
 
 O = pose()
 BEGIN = hold(1)
@@ -153,30 +153,56 @@ class Gestures(unittest.TestCase):
             self.assertEqual(sum(abs(v[0]) for n, v in events if n == g.SCROLL), 0)
             self.assertGreater(sum(v[0] for n, v in events if n == g.PAN), .2)
 
-    def palm(self, *xs, wait=1.6, sec=.2, y=0.0):
-        """张开手掌开始识别，再等 wait 秒，然后依次挥到各个 x（米）。"""
-        steps = [(wait, O)]
-        for x in xs:
-            steps += [(sec, pose(x=x, y=y)), (.4, pose(x=x, y=y))]
-        return BEGIN + path(O, *steps)
+    def thumbs(self, *steps):
+        """依次做大拇指手势，每次之间张开手掌。steps: (方向, 停多久, 其他参数)。"""
+        for left in (False, True):
+            for d in (.4, .7, 1.2):
+                seq = []
+                for way, sec, kw in steps:
+                    p = thumb_side(way, left, **kw)
+                    seq += [(.3, p), (sec, p), (.3, O), (.3, O)]
+                yield play(BEGIN + path(O, *seq), d, left)[0]
 
-    def test_palm_swipe_turns_page(self):
-        self.check(self.palm(-.15), g.START, g.PAGE_NEXT)
-        self.check(self.palm(.15), g.START, g.PAGE_PREV)
+    def test_thumb_sideways_turns_page(self):
+        for names in self.thumbs((-1, .9, {}), (1, .9, {}), (-1, .9, {})):
+            self.assertEqual(names, [g.START, g.PAGE_PREV, g.PAGE_NEXT, g.PAGE_PREV])
 
-    def test_palm_swipe_and_back_is_one_page(self):
-        self.check(self.palm(-.15, 0), g.START, g.PAGE_NEXT)
+    def test_thumb_sideways_counts_when_tilted(self):
+        for roll in (-25, 25):
+            for names in self.thumbs((-1, .9, {"roll": roll}), (1, .9, {"roll": roll})):
+                self.assertEqual(names, [g.START, g.PAGE_PREV, g.PAGE_NEXT])
 
-    def test_palm_swipes_again_after_coming_back(self):
-        self.check(self.palm(-.15, 0, -.15), g.START, g.PAGE_NEXT, g.PAGE_NEXT)
+    def test_thumb_sideways_needs_a_hold_and_fires_once(self):
+        for names in self.thumbs((-1, .1, {})):
+            self.assertEqual(names, [g.START])
+        for names in self.thumbs((-1, 4, {})):
+            self.assertEqual(names, [g.START, g.PAGE_PREV])
 
-    def test_small_slow_or_slanted_palm_moves_do_nothing(self):
-        self.check(self.palm(-.04), g.START)
-        self.check(self.palm(-.15, sec=1.5), g.START)
-        self.check(self.palm(-.1, y=.1), g.START)
+    def test_fist_after_thumb_still_stops(self):
+        p = thumb_side(-1)
+        names, _ = play(BEGIN + path(O, (.3, p), (.9, p), (.2, fist()), (.7, fist())))
+        self.assertEqual(names, [g.START, g.PAGE_PREV, g.STOP])
 
-    def test_waving_right_after_starting_does_not_turn_page(self):
-        self.check(self.palm(-.15, wait=.3), g.START)
+    def test_fist_seen_from_the_back_stops(self):
+        """真实录制里出现过：手背朝镜头握拳，四指算出来的伸直程度有 0.3，一直认不出来，要转回手心才停。"""
+        turned = pose(yaw=180)
+        for curl in (.5, .55, .6):
+            self.check(BEGIN + path(O, (.4, turned), (.3, turned), (.3, back(curl)), (.8, back(curl))), g.START, g.STOP)
+
+    def test_loose_fingers_from_the_back_still_point_the_thumb(self):
+        turned, p = pose(yaw=180), back(thumb=1)
+        for names, _ in self.each(BEGIN + path(O, (.4, turned), (.3, turned), (.3, p), (.9, p), (.2, back()), (.8, back()))):
+            self.assertIn(names, ([g.START, g.PAGE_PREV, g.STOP], [g.START, g.PAGE_NEXT, g.STOP]))
+
+    def test_pinch_from_the_back_still_scrolls(self):
+        a, b = pinched(.1, yaw=180), pinched(.1, yaw=180, y=.12)
+        for names, total in self.each(BEGIN + path(O, (.4, pose(yaw=180)), (.3, a), (.3, a), (.6, b), (.3, b))):
+            self.assertEqual(names, [g.START])
+            self.assertGreater(total, .5)
+
+    def test_swiping_an_open_palm_does_nothing(self):
+        for x in (-.15, .15):
+            self.check(BEGIN + path(O, (1.6, O), (.2, pose(x=x)), (.4, pose(x=x)), (.2, O), (.4, O)), g.START)
 
     def test_return_after_release_does_not_scroll(self):
         p, q = pinched(), pinched(y=.1)
@@ -209,6 +235,32 @@ class Gestures(unittest.TestCase):
         arc = [a + (mid - a) * k / 3 for k in (1, 2, 3)] + [mid + (b - mid) * k / 3 for k in (1, 2, 3)]
         back = two(roll=-25, pitch=60, y=.04)         # 挥到底弹回来一点
         self.check(BEGIN + path(O, (.4, a), (.2, a)) + arc + path(b, (.15, back), (.5, back)), g.START, g.DESKTOP)
+
+    def test_swipe_down_that_ends_looking_like_one_finger(self):
+        """真实录制里出现过：坐得远时往下挥，两指最后朝着镜头，中指看起来收着，漏掉了，1 秒后还误点了一下。"""
+        a = two()
+        low = pose(index=.35, middle=.7, ring=.9, pinky=.9, y=.12)
+        tuck = pose(index=.35, middle=.7, ring=.9, pinky=.9, y=.12, press=1)
+        self.check(BEGIN + path(O, (.4, a), (.4, a), (.25, low), (.6, low), (.1, tuck), (.3, tuck)), g.START, g.DESKTOP)
+
+    def test_fist_while_lowering_two_fingers_is_not_desktop(self):
+        for sec in (.15, .25, .4):
+            low = fist(y=.12)
+            self.check(BEGIN + path(O, (.4, two()), (.4, two()), (sec, low), (.6, low)), g.START, g.STOP)
+
+    def test_pointing_works_soon_after_swipe_down(self):
+        a, b, p = two(), two(y=.1), point(y=.1)
+        frames = BEGIN + path(O, (.4, a), (.3, a), (.2, b), (.3, b), (.2, p), (.6, p), (.4, point(y=.1, x=.05)), (.2, point(y=.1, x=.05)))
+        for names, _ in self.each(frames):
+            self.assertEqual(names, [g.START, g.DESKTOP])
+            self.assertGreater(sum(m[0] for m in moves), .3)
+
+    def test_closing_the_fist_does_not_throw_the_pointer(self):
+        p = point()
+        for sec in (.2, .3, .5):
+            for names, _ in self.each(BEGIN + path(O, (.3, p), (.8, p), (sec, fist()), (.5, fist()))):
+                self.assertEqual(names, [g.START, g.STOP])
+                self.assertLess(sum(np.hypot(*m[:2]) for m in moves), .05)
 
     def test_still_pinch_does_nothing(self):
         self.check(BEGIN + path(O, (.2, pinched()), (1, pinched()), (.2, O), (.4, O)), g.START)

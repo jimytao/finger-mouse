@@ -5,12 +5,15 @@
     .venv\\Scripts\\python.exe context.py
 """
 import ctypes
+import os
 import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
 
 MAP, SLIDES, VIDEO, OTHER = "map", "slides", "video", "other"
+
+SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"}      # 任务栏和桌面
 
 # ---- 可以调的关键词（都用小写）----
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe",
@@ -38,19 +41,18 @@ def classify(exe, cls, title):
     return VIDEO if exe in VIDEO_APPS else OTHER
 
 
-def foreground():
-    """前台窗口的 (程序名, 窗口类名, 标题)。看不到就是空字符串。"""
+def describe(hwnd):
+    """窗口的 (程序名, 窗口类名, 标题)。看不到就是空字符串。"""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    user32.GetForegroundWindow.restype = wintypes.HWND
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                                     ctypes.POINTER(wintypes.DWORD)]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    hwnd = user32.GetForegroundWindow()
     if not hwnd:
         return "", "", ""
     title, cls = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256)
+    hwnd = wintypes.HWND(hwnd)
     user32.GetWindowTextW(hwnd, title, 512)
     user32.GetClassNameW(hwnd, cls, 256)
     pid = wintypes.DWORD()
@@ -63,6 +65,41 @@ def foreground():
             exe = Path(path.value).name
         kernel32.CloseHandle(handle)
     return exe, cls.value, title.value
+
+
+def foreground_window():
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    return user32.GetForegroundWindow()
+
+
+def foreground():
+    return describe(foreground_window())
+
+
+def window_under_pointer():
+    """鼠标下面的窗口。滚轮和拖动都是发给它的，不是发给前台窗口。
+    下面是任务栏、桌面或本程序自己的小窗时，改用前台窗口。"""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+    user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    p, pid, cls = wintypes.POINT(), wintypes.DWORD(), ctypes.create_unicode_buffer(256)
+    user32.GetCursorPos(ctypes.byref(p))
+    hwnd = user32.GetAncestor(user32.WindowFromPoint(p), 2)        # 2 = 最外层的窗口
+    user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    user32.GetClassNameW(wintypes.HWND(hwnd), cls, 256)
+    return foreground_window() if not hwnd or pid.value == os.getpid() or cls.value in SHELL else hwnd
+
+
+def under_pointer():
+    """鼠标下面是 (哪种场景, 窗口的 (左, 上, 右, 下))。出错就当作“别的”。"""
+    try:
+        hwnd, rect = window_under_pointer(), wintypes.RECT()
+        if not hwnd or not ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
+            return OTHER, None
+        return classify(*describe(hwnd)), (rect.left, rect.top, rect.right, rect.bottom)
+    except OSError:
+        return OTHER, None
 
 
 def current():

@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import json
 import sys
+import threading
 import time
 import traceback
 from collections import deque
@@ -36,17 +37,27 @@ NAMES = {
     g.PAGE_NEXT: T("下一页 / 快进 / 下一首", "Next slide / forward / next track"),
     g.PAGE_PREV: T("上一页 / 快退 / 上一首", "Previous slide / back / previous track"),
 }
-POSES = {g.OPEN: T("张开手掌", "open palm"), g.FIST: T("握拳", "fist"), g.PINCH: T("捏住", "pinch"), g.TWO: T("两指并拢", "two fingers"), g.POINT: T("食指指着", "pointing"), g.CALL: T("打电话", "phone call"), g.THUMB: T("竖大拇指", "thumb up"), g.OTHER: T("其他", "other")}
-RESULTS = {replay.UP: T("向上拖", "scroll up"), replay.DOWN: T("向下拖", "scroll down"), replay.IN: T("放大", "zoom in"), replay.OUT: T("缩小", "zoom out"), **NAMES}
-# 录制：(文件名_哪只手, 做什么)。_both 表示双手，每个手势做 REPS 次
+POSES = {g.OPEN: T("张开手掌", "open palm"), g.FIST: T("握拳", "fist"), g.PINCH: T("捏住", "pinch"), g.TWO: T("两指并拢", "two fingers"), g.POINT: T("食指指着", "pointing"), g.CALL: T("打电话", "phone call"), g.THUMB: T("竖大拇指", "thumb up"), g.THUMB_LEFT: T("大拇指往左", "thumb left"), g.THUMB_RIGHT: T("大拇指往右", "thumb right"), g.OTHER: T("其他", "other")}
+RESULTS = {replay.LEFT: T("向左拖", "scroll left"), replay.RIGHT: T("向右拖", "scroll right"), replay.UP: T("向上拖", "scroll up"), replay.DOWN: T("向下拖", "scroll down"), replay.IN: T("放大", "zoom in"), replay.OUT: T("缩小", "zoom out"), **NAMES}
+# 录制：(文件名_哪只手, 做什么)。_both 表示双手，每个手势做 REPS 次；idle 是自由活动，用来查误触发；far_ 开头的要坐远了录
 TAKES = [
-    ("zoom_in_both", T("【双手】靠近一点各自捏住，慢慢拉开，再松开", "Both hands: start close, pinch, pull apart, let go")),
-    ("zoom_out_both", T("【双手】分开一点各自捏住，慢慢靠近，再松开", "Both hands: start apart, pinch, move together, let go")),
+    ("far_swipe_down_right", T("【坐远】两指并拢，往下挥", "Sit far away: two fingers together, swipe down")),
+    ("far_swipe_right_right", T("【坐远】两指并拢，往右挥", "Sit far away: two fingers together, swipe right")),
+    ("far_drag_up_right", T("【坐远】捏住，往上拖，再松开", "Sit far away: pinch, drag up, let go")),
+    ("far_drag_down_right", T("【坐远】捏住，往下拖，再松开", "Sit far away: pinch, drag down, let go")),
+    ("far_click_right", T("【坐远】伸出食指，停稳，大拇指按一下", "Sit far away: point, hold still, press your thumb once")),
+    ("far_point_right", T("【坐远】只伸食指，慢慢画一个圈，不点击", "Sit far away: point and slowly draw a circle, no click")),
 ]
 REPS = 3
 INTRO, READY, REST, IDLE = 3.0, 2.0, 1.5, 20.0      # 各阶段停多少秒
+BLINK = 0.3            # 准备时，手有这么短的时间没看清不算（秒）
+GONE = 1.2             # 做动作时，手不见了这么久才让用户重来（秒）。动得快时画面会糊，有几帧看不到手是正常的
 LOOP = T(["张开手掌", "准备", "做动作", "握拳结束"], ["Open palm", "Get ready", "Do it", "Fist to finish"])
 BONES = [(c.start, c.end) for c in vision.HandLandmarksConnections.HAND_CONNECTIONS]
+SIZE = (640, 480)      # 手的坐标统一换算到这么大的画面里，不管摄像头实际多清楚。录制里存的也是它
+# 从清楚的开始试。实测手离 1.3 米时，同样 150 帧，640x480 找到手 91 次，1280x720 找到 136 次，1920x1080 没有更好
+CAMERA_SIZES = ((1280, 720), SIZE)
+FAST_ENOUGH = 20       # 每秒至少这么多帧才用
 FOCAL = 457 / 640      # 假设摄像头视角约 70 度，用来粗估距离
 PALM_M = 0.095         # 假设手腕到中指根约 9.5 厘米
 
@@ -59,14 +70,75 @@ def font(size):
     return _fonts[size]
 
 
-def open_camera(index):
-    # DirectShow 约 2 秒打开；默认的 MSMF 在这台电脑上要 27 秒
-    cam = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    cam.set(cv2.CAP_PROP_FPS, 30)
+def open_at(index, size):
+    # DirectShow 不到 1 秒打开；默认的 MSMF 在这台电脑上曾要 27 秒。
+    # 清楚的画面必须用 MJPG 压缩格式，不然只有 5~10 帧/秒，而且要在打开时就指定，之后再设常常不生效
+    mjpg = [] if size == SIZE else [cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")]
+    cam = cv2.VideoCapture(index, cv2.CAP_DSHOW, mjpg + [cv2.CAP_PROP_FRAME_WIDTH, size[0], cv2.CAP_PROP_FRAME_HEIGHT, size[1],
+                                                         cv2.CAP_PROP_FPS, 30])
     cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return cam
+
+
+def frame_rate(cam, seconds=0.6):
+    """实际每秒能拿到几帧。打不开就是 0。"""
+    if not cam.isOpened() or not cam.read()[0]:
+        return 0.0
+    start = now = time.perf_counter()
+    n = 0
+    while now - start < seconds:
+        n += bool(cam.read()[0])
+        now = time.perf_counter()
+    return n / (now - start)
+
+
+def open_camera(index, opener=open_at):
+    """用够快的画面里最清楚的那种。都不够快（多半是光线暗），就用没比最快的慢多少的里面最清楚的。"""
+    rates = []
+    for size in CAMERA_SIZES:
+        cam = opener(index, size)
+        rates.append(frame_rate(cam))
+        if rates[-1] >= FAST_ENOUGH:
+            return cam
+        cam.release()
+    best = next(size for size, rate in zip(CAMERA_SIZES, rates) if rate >= 0.8 * max(rates))
+    return opener(index, best)
+
+
+class Latest:
+    """在单独的线程里一直读摄像头，read() 等到下一张新画面就给出最新的那张。这样解压画面不占识别的时间，也不会越积越慢。"""
+
+    def __init__(self, cam):
+        self.cam, self.news, self.shot, self.on = cam, threading.Condition(), None, True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while self.on:
+            ok, frame = self.cam.read()
+            with self.news:
+                self.shot = (ok, frame)
+                self.news.notify()
+            if not ok:
+                time.sleep(0.03)         # 摄像头断开时会立刻返回，别空转
+
+    def read(self, wait=2.0):
+        with self.news:
+            self.news.wait_for(lambda: self.shot, wait)
+            shot, self.shot = self.shot, None
+        return shot or (False, None)
+
+    def release(self):
+        self.on = False
+        self.thread.join(3)
+        self.cam.release()
+
+
+def middle(frame):
+    """镜像，并只留中间 4:3 的部分：宽画面两边多出来的地方，会让模型找手时手显得更小。"""
+    h, w = frame.shape[:2]
+    cut = max(w - h * SIZE[0] // SIZE[1], 0) // 2
+    return cv2.flip(frame[:, cut:w - cut], 1)
 
 
 def has_picture(cam, wait=3.5):
@@ -87,8 +159,8 @@ def make_detector():
 
 
 def detect(detector, frame, ms):
-    """返回 [(左右, 把握, 像素坐标, 三维坐标)]。frame 必须已经镜像。"""
-    h, w = frame.shape[:2]
+    """返回 [(左右, 把握, 坐标, 三维坐标)]，坐标按 SIZE 大小的画面算。frame 必须已经镜像。"""
+    w, h = SIZE
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     r = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ms)
     # 模型按未镜像的画面判断左右，这里的画面镜像过，所以对调
@@ -145,10 +217,15 @@ class DemoPage:
                 d.text((left + 14, y), T(f"示例页面　第 {i + 1} 行", f"Sample page, line {i + 1}"), font=font(size), fill=(40, 40, 40))
 
 
+def distance_cm(hand):
+    """手离镜头大约多远（厘米）。"""
+    return 100 * PALM_M * FOCAL * SIZE[0] / hand.size
+
+
 def draw(frame, seen, last, stats, guide=None, page=None):
     """seen: [(左右, HandGestures)]。guide: 录制时的 (大字, 小字, 走到第几步)。"""
     view = cv2.resize(frame, (VIEW_W, VIEW_H))
-    scale = VIEW_W / frame.shape[1]
+    scale = VIEW_W / SIZE[0]
     for _, hand in seen:
         color = (90, 220, 90) if hand.active else (170, 170, 170)
         p = (hand.pts * scale).astype(int)
@@ -161,9 +238,9 @@ def draw(frame, seen, last, stats, guide=None, page=None):
     d = ImageDraw.Draw(img, "RGBA")
     d.rectangle((0, 0, VIEW_W, 40), fill=(0, 0, 0, 150))
     d.text((14, 8), stats, font=font(18), fill="white")
-    foot = T("食指 移动鼠标，拇指按 点击　打电话 语音输入　竖大拇指 播放/暂停　　R 录制　Q 退出", "Point: mouse   Press thumb: click   Phone call: voice typing   Thumb up: play/pause   R: record   Q: quit")
-    low = [s for s, h in seen if h.pts[:, 1].max() > 0.97 * frame.shape[0] or h.pts[:, 1].min() < 0.03 * frame.shape[0]
-           or h.pts[:, 0].max() > 0.98 * frame.shape[1] or h.pts[:, 0].min() < 0.02 * frame.shape[1]]
+    foot = T("食指 移动鼠标，拇指按 点击　打电话 语音输入　大拇指 往上 播放/暂停，往左 上一个，往右 下一个　　R 录制　Q 退出", "Point: mouse   Press thumb: click   Phone call: voice typing   Thumb up: play/pause, left: previous, right: next   R: record   Q: quit")
+    low = [s for s, h in seen if h.pts[:, 1].max() > 0.97 * SIZE[1] or h.pts[:, 1].min() < 0.03 * SIZE[1]
+           or h.pts[:, 0].max() > 0.98 * SIZE[0] or h.pts[:, 0].min() < 0.02 * SIZE[0]]
     if low:
         d.text((VIEW_W / 2, VIEW_H - 90), T("手快出画面了，往中间放一点", "Hand is leaving the picture, move it to the middle"), font=font(26), fill=(255, 120, 100),
                anchor="mm", stroke_width=2, stroke_fill="black")
@@ -174,13 +251,16 @@ def draw(frame, seen, last, stats, guide=None, page=None):
             d.text((VIEW_W * (i + 0.5) / 4, 210), f"{i + 1} {word}", font=font(24 if now else 19), anchor="mm",
                    fill=(120, 240, 120) if now else (150, 150, 150))
         d.text((VIEW_W / 2, 95), guide[0], font=font(40), fill=(255, 210, 90), anchor="mm")
-        d.text((VIEW_W / 2, 155), guide[1], font=font(24), fill="white", anchor="mm")
+        d.text((VIEW_W / 2, 150), guide[1], font=font(24), fill="white", anchor="mm")
+        if seen:
+            cm = distance_cm(seen[0][1])
+            d.text((VIEW_W / 2, 180), T(f"离镜头约 {cm:.0f} 厘米", f"About {cm:.0f} cm from the camera"), font=font(19), fill=(150, 210, 255), anchor="mm")
         foot = T("空格 暂停/继续      B 重录      N 跳过这个手势      Q 退出（录完的都已保存）", "Space: pause     B: redo     N: skip this gesture     Q: quit (finished takes are saved)")
     else:
         for side, hand in seen:
             left = side == "Left"
             x = 14 if left else VIEW_W - 274
-            cm = 100 * PALM_M * FOCAL * frame.shape[1] / g.palm_size(hand.pts)
+            cm = distance_cm(hand)
             d.rectangle((x, 52, x + 260, 172), fill=(0, 0, 0, 150))
             d.text((x + 10, 58), f"{T('左手', 'Left') if left else T('右手', 'Right')}  {T('识别中', 'tracking') if hand.active else T('未开始', 'waiting')}",
                    font=font(20), fill=(120, 240, 120) if hand.active else (220, 220, 220))
@@ -213,6 +293,7 @@ class Recorder:
 
     def __init__(self, folder=HERE / "data"):
         self.folder, self.index, self.on, self.paused = folder, 0, False, False
+        self.camera = None                   # 摄像头实际的宽和高，一起存下来，好比较清楚和不清楚的录制
 
     def begin(self, t, index=0):
         self.on, self.paused, self.index = True, False, index
@@ -221,6 +302,7 @@ class Recorder:
 
     def go(self, stage, t):
         self.stage, self.since = stage, t
+        self.good_at = t                     # 上次看清手、而且在识别中的时间
         if stage == "do":
             self.did, self.go_at = [], t
 
@@ -276,26 +358,29 @@ class Recorder:
                 self.go("ready", t)
             return T("两只手都张开，停一下", "Open both palms and hold") if both else T("张开手掌，停一下", "Open your palm and hold"), f"{title}　{count}", 0
         if self.stage == "ready":
-            if not ready:
+            if ready:
+                self.good_at = t
+            if t - self.good_at > BLINK:
                 self.go("wait", t)
-            elif passed >= READY:
+            elif ready and passed >= READY:
                 self.go("do", t)
             return T(f"准备… {max(READY - passed, 0) + 0.5:.0f}", f"Get ready… {max(READY - passed, 0) + 0.5:.0f}"), f"{title}　{count}", 1
         if self.stage == "do":
             self.did += events
-            if not active:
-                if any(h.pose == g.FIST for _, h in seen):
-                    self.add_rep(t)
-                    self.go("rest", t)
-                else:                            # 手离开画面或太久没动，这次不算
-                    self.go("again", t)
+            if active:
+                self.good_at = t
+            elif any(h.pose == g.FIST for _, h in seen):
+                self.add_rep(t)
+                self.go("rest", t)
+            elif t - self.good_at > GONE:        # 手离开画面或太久没动，这次不算
+                self.go("again", t)
             busy = passed > 1.5
             done = T("做完了两只手都握拳", "When done, make fists with both hands") if both else T("做完了就握拳", "When done, make a fist")
             return (done if busy else T("做！", "Go!")), f"{title}　{count}", 3 if busy else 2
         if self.stage == "again":
             if passed >= REST:
                 self.go("wait", t)
-            return T("没看到握拳，这次重来", "No fist seen, let's redo this one"), title, None
+            return T("手不见了，这次重来", "Lost sight of your hand, let's redo this one"), title, None
         # rest：告诉用户刚才认成了什么，再进入下一次
         if passed >= REST:
             if len(self.reps) >= REPS:
@@ -315,7 +400,7 @@ class Recorder:
         self.folder.mkdir(exist_ok=True)
         name = TAKES[self.index][0]
         path = self.folder / f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.json"
-        path.write_text(json.dumps({"name": name, "reps": self.reps, "rows": self.rows}), encoding="utf-8")
+        path.write_text(json.dumps({"name": name, "camera": self.camera, "reps": self.reps, "rows": self.rows}), encoding="utf-8")
         print(T("已保存", "Saved"), path.name, "x", len(self.reps))
         self.reps = []
 
@@ -345,6 +430,7 @@ def main():
                    "The camera picture is black, most likely because another program is using it.\n"
                    "If control.bat is still running, right-click its small window to quit, then try again. "
                    "Also check the lens cover."))
+    cam = Latest(cam)
     detector = make_detector()
     tracker, page, why = g.Tracker(), DemoPage(), ""
     rec, last, last_t = Recorder(), "", -1e9
@@ -381,7 +467,8 @@ def main():
                 continue
             misses = 0
             t = time.perf_counter() - start
-            frame = cv2.flip(frame, 1)
+            rec.camera = frame.shape[1::-1]
+            frame = middle(frame)
             ms = max(ms + 1, int(t * 1000))
             found = detect(detector, frame, ms)
             costs.append((time.perf_counter() - start - t) * 1000)
@@ -406,7 +493,7 @@ def main():
             fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0
             stats = T(f"{fps:.0f} 帧/秒    识别 {np.median(costs):.0f} 毫秒    看到 {len(found)} 只手", f"{fps:.0f} fps    {np.median(costs):.0f} ms per frame    hands seen: {len(found)}")
             if mini:
-                alive = mini.show(t, seen, frame.shape[1::-1], all_events)
+                alive = mini.show(t, seen, SIZE, all_events)
             else:
                 view = draw(frame, seen, last if t - last_t < 1.2 else "", stats,
                             rec.step(t, found, seen, all_events), page)

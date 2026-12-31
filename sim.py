@@ -39,6 +39,16 @@ def thumb_up(left=False, **kw):
     return fist(thumb=1, roll=-90 if left else 90, **kw)
 
 
+def thumb_side(way, left=False, **kw):
+    """大拇指往旁边指，way: -1 左，1 右。小臂竖着，手心朝前或朝自己，拇指就指向两边。"""
+    return fist(thumb=1, yaw=0 if (way < 0) != left else 180, **kw)
+
+
+def back(curl=.55, **kw):
+    """手背朝镜头，四指收着，但像真实录制里那样显得没收紧。"""
+    return pose(**{**dict(index=curl, middle=curl, ring=curl, pinky=curl, yaw=180), **kw})
+
+
 def _rot(axis, deg):
     c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
     return np.array({"x": [[1, 0, 0], [0, c, s], [0, -s, c]],

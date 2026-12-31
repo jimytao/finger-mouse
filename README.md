@@ -37,12 +37,12 @@ Your hand shape chooses the action. Moving your hand gives the direction.
 | Start tracking | Open palm, fastest with fingers up, waving is fine |
 | Stop tracking | Make a fist |
 | Scroll | Pinch thumb and index finger and drag in any direction. Start roughly straight and it stays up/down (or left/right) even if your hand drifts; start at a slant and it moves freely. To leave the straight line, move clearly sideways |
-| Drag a map | On Google Maps and other map sites the same pinch holds the left mouse button, so the map follows your hand in any direction. Put the pointer on the map first |
+| Drag a map | On Google Maps and other map sites the same pinch holds the left mouse button, so the map follows your hand in any direction. Put the pointer on the map first. When you let go, or reach the edge, the pointer jumps back to the middle, so you can keep dragging the same way |
 | Zoom | Open both palms, pinch with both, then pull apart or move together |
 | Move the mouse | Point with your index finger only. Slow is precise, fast goes far |
 | Click | Keep pointing, open your thumb, then press it back in. Twice for a double click |
 | Switch window | Index and middle finger together, swipe left or right. Stay at the side to keep switching |
-| Next / previous | Open palm, swipe fast to the left for next, to the right for previous. In a slide show it turns the slide, in a video it seeks, otherwise it skips the track that is playing |
+| Next / previous | Fist with the thumb pointing right for next, left for previous, like the arrow keys. Hold for half a second, and open your hand before the next one. In a slide show it turns the slide, in a video it seeks, otherwise it skips the track that is playing |
 | Minimize all | Same two fingers, swipe down. Lower the fingers and swipe down again to restore |
 | Play or pause | Thumb up, hold for half a second |
 | Voice typing | Thumb and little finger out, like a phone call, hold for half a second |
@@ -67,10 +67,10 @@ Camera pictures are processed in memory on your computer. They are never saved o
 The settings are at the top of each file:
 
 - `control.py`: scroll speed `SCROLL_GAIN` (both directions), map drag speed `DRAG_GAIN`, mouse speed `AIM_SLOW` and `AIM_FAST`, zoom speed `ZOOM_STEP`
-- `gestures.py`: how each gesture is recognized. `SCROLL_LOCK` and `SCROLL_UNLOCK` set how easily scrolling locks to one direction, `PALM_SPEED` and `PALM_SIDE` how hard you must swipe the open palm
+- `gestures.py`: how each gesture is recognized. `SCROLL_LOCK` and `SCROLL_UNLOCK` set how easily scrolling locks to one direction, `THUMB_REACH` and `THUMB_LEAN` how far and how level the thumb must point
 - `context.py`: which windows count as a map, a slide show or a video. Run it on its own to see what it detects
 
-`record.bat` records you doing the zoom gestures. `replay.py` then checks how many were recognized. Comments in the code are in Chinese.
+`record.bat` records you swiping, scrolling, clicking and pointing from far away; the picture shows how far your hand is. The list is `TAKES` in `preview.py`. `replay.py` then checks how many were recognized. Comments in the code are in Chinese.
 
 To run the tests: `.venv\Scripts\python.exe -m unittest`. `test_control.py` sends real mouse and key events, and stops them before they reach any program.
 
