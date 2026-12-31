@@ -28,9 +28,18 @@ def play(frames, distance=.6, left=False, seed=0, flip_label=False):
                     sideways.append(value[0])
                 elif name == g.MOVE:
                     moves.append(value)
-                elif name != g.HOLD:
+                elif name not in (g.HOLD, g.PAN, g.DRAG_START, g.DRAG_END):
                     names.append(name)
     return names, total
+
+
+def raw_events(frames, distance=.6, left=False, seed=0):
+    """所有事件，原样返回。"""
+    tracker, out = g.Tracker(), []
+    for t, pts, world in views(frames, distance, left, seed=seed):
+        for _, _, events in tracker.update(t, [("Left" if left else "Right", 0.9, pts, world)]):
+            out += events
+    return out
 
 
 def play_both(right, left, distance=.7, seed=0, drop=()):
@@ -43,7 +52,7 @@ def play_both(right, left, distance=.7, seed=0, drop=()):
             for name, value in events:
                 total += abs(value[0]) + abs(value[1]) if name == g.SCROLL else 0
                 zoom += value if name == g.ZOOM else 0
-                if name not in (g.SCROLL, g.ZOOM, g.HOLD, g.MOVE):
+                if name not in (g.SCROLL, g.ZOOM, g.HOLD, g.MOVE, g.PAN, g.DRAG_START, g.DRAG_END):
                     names.append(name)
     return names, total, zoom
 
@@ -132,6 +141,42 @@ class Gestures(unittest.TestCase):
         for names, total in self.each(self.drag(.01, .06, (.025, .14), (.04, .22))):
             self.assertGreater(total, 1.5)
             self.assertEqual(sum(map(abs, sideways)), 0)
+
+    def test_drag_reports_start_free_moves_and_end(self):
+        """地图里要用不锁方向的 PAN：方向锁住时它照样带着横向移动；开始和松开各报一次。"""
+        for left in (False, True):
+            events = raw_events(self.drag(.035, .1), left=left)
+            names = [n for n, _ in events]
+            self.assertEqual((names.count(g.DRAG_START), names.count(g.DRAG_END)), (1, 1))
+            self.assertLess(names.index(g.DRAG_START), names.index(g.PAN))
+            self.assertGreater(names.index(g.DRAG_END), len(names) - 1 - names[::-1].index(g.PAN))
+            self.assertEqual(sum(abs(v[0]) for n, v in events if n == g.SCROLL), 0)
+            self.assertGreater(sum(v[0] for n, v in events if n == g.PAN), .2)
+
+    def palm(self, *xs, wait=1.6, sec=.2, y=0.0):
+        """张开手掌开始识别，再等 wait 秒，然后依次挥到各个 x（米）。"""
+        steps = [(wait, O)]
+        for x in xs:
+            steps += [(sec, pose(x=x, y=y)), (.4, pose(x=x, y=y))]
+        return BEGIN + path(O, *steps)
+
+    def test_palm_swipe_turns_page(self):
+        self.check(self.palm(-.15), g.START, g.PAGE_NEXT)
+        self.check(self.palm(.15), g.START, g.PAGE_PREV)
+
+    def test_palm_swipe_and_back_is_one_page(self):
+        self.check(self.palm(-.15, 0), g.START, g.PAGE_NEXT)
+
+    def test_palm_swipes_again_after_coming_back(self):
+        self.check(self.palm(-.15, 0, -.15), g.START, g.PAGE_NEXT, g.PAGE_NEXT)
+
+    def test_small_slow_or_slanted_palm_moves_do_nothing(self):
+        self.check(self.palm(-.04), g.START)
+        self.check(self.palm(-.15, sec=1.5), g.START)
+        self.check(self.palm(-.1, y=.1), g.START)
+
+    def test_waving_right_after_starting_does_not_turn_page(self):
+        self.check(self.palm(-.15, wait=.3), g.START)
 
     def test_return_after_release_does_not_scroll(self):
         p, q = pinched(), pinched(y=.1)

@@ -33,6 +33,8 @@ NAMES = {
     g.START: T("开始识别", "Tracking on"), g.STOP: T("停止识别", "Tracking off"), g.DESKTOP: T("全部最小化 / 恢复", "Minimize all / restore"),
     g.CLICK: T("点击", "Click"), g.VOICE: T("语音输入", "Voice typing"), g.PLAY: T("播放 / 暂停", "Play / pause"),
     g.NEXT_WINDOW: T("下一个窗口", "Next window"), g.PREV_WINDOW: T("上一个窗口", "Previous window"),
+    g.PAGE_NEXT: T("下一页 / 快进 / 下一首", "Next slide / forward / next track"),
+    g.PAGE_PREV: T("上一页 / 快退 / 上一首", "Previous slide / back / previous track"),
 }
 POSES = {g.OPEN: T("张开手掌", "open palm"), g.FIST: T("握拳", "fist"), g.PINCH: T("捏住", "pinch"), g.TWO: T("两指并拢", "two fingers"), g.POINT: T("食指指着", "pointing"), g.CALL: T("打电话", "phone call"), g.THUMB: T("竖大拇指", "thumb up"), g.OTHER: T("其他", "other")}
 RESULTS = {replay.UP: T("向上拖", "scroll up"), replay.DOWN: T("向下拖", "scroll down"), replay.IN: T("放大", "zoom in"), replay.OUT: T("缩小", "zoom out"), **NAMES}
@@ -399,7 +401,8 @@ def main():
             if mini and ctl.on == mini.paused:       # 单击小窗：暂停或继续
                 ctl.turn(not mini.paused)
                 print(T("控制已暂停", "Control paused") if mini.paused else T("控制中", "Control on"))
-            ctl.handle(t, all_events, any(h.active and h.pose in (g.TWO, g.OTHER) for _, h in seen))
+            ctl.handle(t, all_events, any(h.active and h.pose in (g.TWO, g.OTHER) for _, h in seen),
+                       any(h.active and h.pose == g.PINCH for _, h in seen))
             fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 0
             stats = T(f"{fps:.0f} 帧/秒    识别 {np.median(costs):.0f} 毫秒    看到 {len(found)} 只手", f"{fps:.0f} fps    {np.median(costs):.0f} ms per frame    hands seen: {len(found)}")
             if mini:

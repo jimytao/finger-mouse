@@ -121,7 +121,7 @@ Tell the person, in a few lines:
 
 ## If you are asked to change the code
 
-- `gestures.py` turns hand joints into gestures. `control.py` turns gestures into mouse and key events. `overlay.py` is the tiny window. `preview.py` is the main program and the recorder.
+- `gestures.py` turns hand joints into gestures. `control.py` turns gestures into mouse and key events, and for some gestures asks `context.py` what kind of window is in front (map, slide show, video). `media.py` skips tracks in the app that is playing. `overlay.py` is the tiny window. `preview.py` is the main program and the recorder.
 - Settings are at the top of `control.py` (speeds) and `gestures.py` (recognition). Change speeds first; the recognition values were measured from recordings.
 - Interface text goes through `T("中文", "English")` in `lang.py`. Keep both languages.
 - Run the tests with `.venv\Scripts\python.exe -m unittest`. They take about a minute and need no camera.

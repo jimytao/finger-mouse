@@ -2,3 +2,6 @@ mediapipe==1.5.0
 opencv-contrib-python>=5.1,<6
 pillow>=11
 numpy>=2
+# Optional, about 1 MB: lets track skipping find the app that is actually playing (media.py)
+winrt-runtime>=4.2,<5; sys_platform == "win32"
+winrt-Windows.Media.Control; sys_platform == "win32"

@@ -1,20 +1,32 @@
 """把手势变成真正的操作：移动鼠标和点击、滚轮、缩放（Ctrl+滚轮）、换窗口（Alt+Tab）、全部最小化和恢复（Win+D）、
-语音输入（Win+H）、播放暂停（键盘上的媒体键）。只在 Windows 上能用。"""
+语音输入（Win+H）、播放暂停（键盘上的媒体键）。只在 Windows 上能用。
+
+有的手势看前台是什么窗口再决定做什么（见 context.py）：
+- 捏住拖动：地图里按住左键拖地图，往哪都行；别处是滚动，开头直的会锁住方向
+- 张开手掌左右挥：幻灯片放映里翻页、视频里快进快退（左右方向键），别的时候切歌（上一首/下一首键）
+"""
 import ctypes
 from ctypes import wintypes
 
+import context
 import gestures as g
+import media
 
 # ---- 可以调的参数 ----
 SCROLL_GAIN = 720        # 手移动一个手掌的长度，滚多少（滚轮一格是 120）。上下左右都用它。嫌慢就调大
 ZOOM_STEP = 0.25         # 两手拉开几分之几个手掌，放大一格。嫌慢就调小。实测舒服地拉一次约 1.2 个手掌
 AIM_SLOW = 0.16          # 手指慢慢动时，移动一个手掌的长度，鼠标走屏幕宽度的几分之几。嫌抖就调小
 AIM_FAST = 0.90          # 手指快速动时走多少。嫌慢就调大
+DRAG_GAIN = 0.35         # 地图里捏住拖，手移动一个手掌的长度，地图走屏幕宽度的几分之几
+GRAB_LOST = 0.25         # 拖地图时看不到捏住的手这么久，就松开左键（秒）
 SWITCH_WAIT = 1.5        # 换窗口列表最多等多久没有下一次挥动就选定（秒）
 SWITCH_MIN = 0.15        # 列表至少显示多久，太快松开系统会来不及反应（秒）
 
 ALT, CTRL, SHIFT, TAB, WIN, D, H, MEDIA_PLAY = 0x12, 0x11, 0x10, 0x09, 0x5B, 0x44, 0x48, 0xB3
+LEFT, RIGHT, MEDIA_NEXT, MEDIA_PREV = 0x25, 0x27, 0xB0, 0xB1
+EXTENDED = {WIN, MEDIA_PLAY, LEFT, RIGHT, MEDIA_NEXT, MEDIA_PREV}   # 这些键要带“扩展键”标记，否则会被当成小键盘
 KEYS = {g.DESKTOP: (WIN, D), g.VOICE: (WIN, H), g.PLAY: (MEDIA_PLAY,)}
+PAGE_KEYS = {context.SLIDES: (RIGHT, LEFT), context.VIDEO: (RIGHT, LEFT)}   # (下一页, 上一页)；别的场景切歌
 MARK = 0x464D            # 写在每个事件里的记号，表示是本程序发出的
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 ULONG_PTR = ctypes.c_size_t
@@ -89,7 +101,7 @@ def send(*actions):
                                    round((value[1] - top) * 65535 / (height - 1)), 0, 0x1 | 0x8000 | 0x4000, 0, MARK)
         else:
             item.type = 1
-            flags = (0x0002 if kind == "up" else 0) | (0x0001 if value in (WIN, MEDIA_PLAY) else 0)
+            flags = (0x0002 if kind == "up" else 0) | (0x0001 if value in EXTENDED else 0)
             item.u.ki = KEYBDINPUT(value, user32.MapVirtualKeyW(value, 0), flags, 0, MARK)
     return user32.SendInput(len(items), items, ctypes.sizeof(INPUT)) == len(items)
 
@@ -97,18 +109,23 @@ def send(*actions):
 class Controller:
     """默认关闭。打开后，每帧把手势事件交给 handle()。"""
 
-    def __init__(self, sender=send, where=cursor):
-        self.send, self.where, self.on = sender, where, False
+    def __init__(self, sender=send, where=cursor, scene=context.current, skipper=None):
+        self.send, self.where, self.scene, self.on = sender, where, scene, False
+        self.skip = skipper or media.Skipper(self._media_key)     # 切歌，先找正在播放的那个
         self.at = None               # 鼠标应该在的位置，带小数，这样慢慢移动也不会丢
         self.trail = Trail()
         self.rest = 0.0              # 不足一个滚轮单位的零头，留到下一帧
         self.side_rest = 0.0         # 横向滚轮的零头
         self.zoom_rest = 0.0         # 不足一格的缩放
         self.switching = False       # 换窗口列表正开着，Alt 按住没放
+        self.drag_scene = None       # 这次捏住拖动开始时前台是什么
+        self.grab = None             # 正在拖地图：{"at": 鼠标位置, "seen": 最后看到捏住的时间}，左键按着
+        self.can_grab = False        # 这次拖动还能不能按左键：松开过一次，就要等下一次捏住
         self.since = self.until = 0.0
 
     def turn(self, on):
         self.commit()
+        self.let_go()
         self.on, self.rest, self.side_rest, self.zoom_rest = on, 0.0, 0.0, 0.0
 
     def commit(self):
@@ -116,6 +133,28 @@ class Controller:
         if self.switching:
             self.switching = False
             self.send(("up", ALT))
+
+    def _media_key(self, forward):
+        key = MEDIA_NEXT if forward else MEDIA_PREV
+        self.send(("down", key), ("up", key))
+
+    def let_go(self):
+        """松开拖地图时按着的左键。这次拖动剩下的部分也不再按。"""
+        self.can_grab = False
+        if self.grab:
+            self.grab = None
+            self.send(("left", 0x4))
+
+    def _grab(self, t, right, down):
+        if self.grab is None:
+            self.grab = {"at": self.where(), "seen": t}
+            self.send(("left", 0x2))
+        left, top, width, height = screen()
+        gain = DRAG_GAIN * user32.GetSystemMetrics(0)
+        x, y = self.grab["at"]
+        self.grab["at"] = (min(max(x + right * gain, left), left + width - 1), min(max(y + down * gain, top), top + height - 1))
+        self.grab["seen"] = t
+        self.send(("move", self.grab["at"]))
 
     def _moved_by_hand(self):
         real = self.where()
@@ -140,12 +179,25 @@ class Controller:
         self.trail.add(t, self.at)
         self.send(("move", self.at))
 
-    def handle(self, t, events, two_fingers):
-        """two_fingers: 两指手形还在不在。放下手形就等于选定窗口。"""
+    def handle(self, t, events, two_fingers, pinching=False):
+        """two_fingers: 两指手形还在不在。放下手形就等于选定窗口。
+        pinching: 有没有正捏住的手。拖地图时手不见了，过一会儿就松开左键。"""
         if not self.on:
             return
         for name, value in events:
-            if name == g.SCROLL:         # 页面跟着手走：手往上，内容也往上；手往右，内容也往右（视野往左）
+            if name == g.DRAG_START:
+                self.let_go()
+                self.drag_scene = self.scene()
+                self.can_grab = self.drag_scene == context.MAP
+            elif name == g.DRAG_END:
+                self.let_go()
+                self.drag_scene = None
+            elif name == g.PAN:
+                if self.can_grab:
+                    self._grab(t, *value)
+            elif name == g.SCROLL and self.drag_scene == context.MAP:
+                pass                     # 地图里用 PAN 拖，不滚动
+            elif name == g.SCROLL:       # 页面跟着手走：手往上，内容也往上；手往右，内容也往右（视野往左）
                 right, down = value
                 self.rest += down * SCROLL_GAIN
                 self.side_rest -= right * SCROLL_GAIN
@@ -157,6 +209,7 @@ class Controller:
                     self.send(*wheels)
             elif name == g.ZOOM:
                 self.commit()
+                self.let_go()
                 self.zoom_rest += value / ZOOM_STEP
                 steps = int(self.zoom_rest)
                 if steps:
@@ -178,11 +231,24 @@ class Controller:
                     tab = (("down", SHIFT), *tab, ("up", SHIFT))
                 self.send(*tab)
                 self.until = t + SWITCH_WAIT
+            elif name in (g.PAGE_NEXT, g.PAGE_PREV):
+                self.commit()
+                keys = PAGE_KEYS.get(self.scene())
+                if keys:
+                    key = keys[0] if name == g.PAGE_NEXT else keys[1]
+                    self.send(("down", key), ("up", key))
+                else:
+                    self.skip(name == g.PAGE_NEXT)
             elif name in KEYS:
                 self.commit()
                 keys = KEYS[name]
                 self.send(*[("down", k) for k in keys], *[("up", k) for k in reversed(keys)])
             elif name == g.STOP:
                 self.commit()
+                self.let_go()
+        if self.grab and pinching:
+            self.grab["seen"] = t
+        elif self.grab and t - self.grab["seen"] > GRAB_LOST:
+            self.let_go()                # 手不见了或不捏了，左键不能一直按着
         if self.switching and t - self.since >= SWITCH_MIN and (not two_fingers or t >= self.until):
             self.commit()

@@ -17,7 +17,10 @@ CALL, THUMB, OTHER = "call", "thumb", "other"
 
 # 事件：每个事件是 (名字, 数值)，只有滚动、缩放、移动和停住鼠标用到数值
 START, STOP = "start", "stop"
-SCROLL = "scroll"            # 捏住拖动，数值 = (右移, 下移)：这一帧页面该跟着手走多少（手掌长度）
+SCROLL = "scroll"            # 捏住拖动，数值 = (右移, 下移)：这一帧页面该跟着手走多少（手掌长度）。已按方向锁处理过
+PAN = "pan"                  # 同一次拖动，不锁方向的移动，数值同上。在地图里用它拖地图
+DRAG_START, DRAG_END = "drag_start", "drag_end"   # 捏住后真的开始拖了 / 拖过以后松开了
+PAGE_NEXT, PAGE_PREV = "page_next", "page_prev"   # 张开手掌往左挥 = 下一页，往右挥 = 上一页（内容跟着手走）
 NEXT_WINDOW, PREV_WINDOW = "next_window", "prev_window"
 DESKTOP = "desktop"          # 全部最小化，再来一次就恢复
 ZOOM = "zoom"                # 双手缩放，数值 = 两手拉开了多少个手掌，靠近是负数
@@ -63,6 +66,14 @@ SCROLL_DEADZONE = 0.12   # 捏住后移动超过多少才开始滚动（手掌�
 SCROLL_LOCK = 1.25       # 一个方向走的比另一个方向多这么多倍，算直的（约 39 度以内）。Chromium 也用 1.25
 SCROLL_UNLOCK = 0.30     # 锁住后，横着走了这么多、而主方向还没走这么多，就解锁变成自由拖动（手掌长度）。
                          # 主方向先走够了，两边都从零再算，所以顺着滚时手慢慢歪不会解锁
+
+# 张开手掌左右挥：翻页、快进快退、切歌。挥手比两指挥动更容易无意中做出来，所以要求更快、更远、更平
+PALM_SPEED = 3.0         # 最低速度（手掌长度/秒）
+PALM_SIDE = 0.90         # 至少横着挥这么远（手掌长度）
+PALM_FLAT = 2.0          # 横着走的要比竖着走的多这么多倍
+PALM_AFTER_START = 1.5   # 开始识别后这么久内不算：人常常是挥着手开始识别的（秒）
+PALM_GAP = 0.6           # 同一方向两次至少隔多久（秒）
+PALM_RETURN = 1.2        # 挥完后这么久内反方向的挥动不算，那是手在收回来（秒）
 
 SWIPE_SPEED = 2.5        # 两指挥动的最低速度（手掌长度/秒）
 SWIPE_SIDE = 0.40        # 左右挥的最小距离（手掌长度），越小越灵敏。实测误动最多 0.35
@@ -164,13 +175,16 @@ class HandGestures:
         self.aim = None              # 食指指着时的状态
         self.signed = False          # 这次的打电话/竖大拇指已经触发过
         self.last_swipe = (None, -1e9)
+        self.palm = None             # 张开手掌正在挥动的状态
+        self.last_page = (0, -1e9)   # 上次翻页的方向和时间
+        self.started_at = -1e9       # 这次开始识别的时间
 
     def update(self, t, pts, world):
         self.pts = pts = np.asarray(pts, float)[:, :2]
         world = np.asarray(world, float)
         if self.last_seen is not None and t - self.last_seen > 0.25:
             self.hist.clear()        # 中间断过，不能拿断开前后的位置算速度
-            self.drag = self.swipe = self.pending = self.repeat = self.aim = None
+            self.drag = self.swipe = self.pending = self.repeat = self.aim = self.palm = None
             self.open_for = 0.0
         self.last_seen = t
 
@@ -199,7 +213,7 @@ class HandGestures:
             self._sleep()
             self.stopped_at = t
             return [(STOP, 0.0)]
-        events = self._drag(t) + self._swipe(t) + self._sign(t) + self._point(t)
+        events = self._drag(t) + self._swipe(t) + self._sign(t) + self._point(t) + self._palm(t)
         if events or self.pose in (PINCH, TWO, POINT):
             self.last_action = t
         elif t - self.last_action > IDLE_TIMEOUT:
@@ -284,15 +298,16 @@ class HandGestures:
         if self.open_for < (START_HOLD if quick else START_SLOW):
             return []
         self._sleep()
-        self.active, self.last_action = True, t
+        self.active, self.last_action, self.started_at = True, t, t
         return [(START, 0.0)]
 
     # ---- 捏住拖动：滚动，任意方向 ----
     def _drag(self, t):
         here = np.array(self.hist[-1][1:3])
         if self.pose != PINCH:
+            ended = self.drag and self.drag["moved"]
             self.drag = None
-            return []
+            return [(DRAG_END, 0.0)] if ended else []
         if self.drag is None:
             self.drag = {"from": here, "moved": False, "last": here, "zoomed": False,
                          "axis": None, "along": 0.0, "off": 0.0}
@@ -309,7 +324,7 @@ class HandGestures:
             # 0 = 只左右，1 = 只上下，None = 自由
             d["axis"] = 1 if dy >= SCROLL_LOCK * dx else 0 if dx >= SCROLL_LOCK * dy else None
             d["moved"], d["last"] = True, here
-            return []
+            return [(DRAG_START, 0.0)]
         # 页面像被一根很短的绳子牵着：手抖或停住时不动，真的移动才跟
         step = (here - d["last"]) / self.size
         far = float(np.linalg.norm(step))
@@ -317,6 +332,7 @@ class HandGestures:
             return []
         step = step * (1 - SCROLL_SLACK / far)
         d["last"] = d["last"] + step * self.size
+        free = (float(step[0]), float(step[1]))
         if d["axis"] is not None:
             main = d["axis"]
             d["along"] += abs(step[main])
@@ -327,7 +343,40 @@ class HandGestures:
                 if d["along"] > SCROLL_UNLOCK:
                     d["along"] = d["off"] = 0.0
                 step[1 - main] = 0.0
-        return [(SCROLL, (float(step[0]), float(step[1])))]
+        return [(SCROLL, (float(step[0]), float(step[1]))), (PAN, free)]
+
+    # ---- 张开手掌左右挥：翻页 ----
+    def _palm(self, t):
+        # 挥得快时画面会糊，手形可能有几帧认不出来，所以挥到一半允许 OTHER
+        if self.pose != OPEN and not (self.pose == OTHER and self.palm):
+            self.palm = None
+            return []
+        if t - self.started_at < PALM_AFTER_START:
+            return []
+        old, new = self._at(0.07), self.hist[-1]
+        dt = new[0] - old[0]
+        if dt < 0.01 or (self.palm is None and old[0] < self.pose_since):
+            return []
+        # 看指根，不看指尖：挥手时手指会甩
+        speed = math.hypot(new[1] - old[1], new[2] - old[2]) / self.size / dt
+        if self.palm is None:
+            if speed > PALM_SPEED:
+                self.palm = {"from": old[1:3], "peak": speed, "t": t}
+            return []
+        p = self.palm
+        p["peak"] = max(p["peak"], speed)
+        if speed > 0.4 * p["peak"] and t - p["t"] < 0.7:
+            return []
+        self.palm = None
+        dx, dy = (new[1] - p["from"][0]) / self.size, (new[2] - p["from"][1]) / self.size
+        if abs(dx) < PALM_SIDE or abs(dx) < PALM_FLAT * abs(dy):
+            return []
+        way = 1 if dx > 0 else -1
+        last_way, last_t = self.last_page
+        if t - last_t < (PALM_GAP if way == last_way else PALM_RETURN):
+            return []
+        self.last_page = (way, t)
+        return [(PAGE_PREV if way > 0 else PAGE_NEXT, 0.0)]
 
     # ---- 只伸食指：移动鼠标；大拇指按一下：点击 ----
     def _point(self, t):
@@ -540,7 +589,7 @@ class Tracker:
             return out
         # 两只手都捏住：放大缩小，不滚动
         step = self._zoom(t, *both)
-        out = [(s, h, [e for e in ev if e[0] != SCROLL]) for s, h, ev in out]
+        out = [(s, h, [e for e in ev if e[0] not in (SCROLL, PAN, DRAG_START)]) for s, h, ev in out]
         if step and out:
             out[0][2].append((ZOOM, step))
         return out

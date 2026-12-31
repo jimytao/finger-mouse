@@ -12,7 +12,7 @@ from lang import SETTINGS, T
 
 SMALL, NORMAL, LARGE = 40, 72, 240           # 宽度，高度按 4:3
 ICONS = {g.START: "✓", g.STOP: "✕", g.NEXT_WINDOW: "→", g.PREV_WINDOW: "←", g.DESKTOP: "↓",
-         g.CLICK: "●", g.VOICE: "🎤", g.PLAY: "⏯"}
+         g.CLICK: "●", g.VOICE: "🎤", g.PLAY: "⏯", g.PAGE_NEXT: "»", g.PAGE_PREV: "«"}
 HELP = T("拖动：移动　滚轮：大小\n单击：暂停/继续　右键：退出",
          "Drag: move   Wheel: resize\nClick: pause/resume   Right-click: quit")
 GREY, WHITE, GREEN, AMBER, BACK, READY = "#666666", "#dddddd", "#4fd86a", "#ffc83d", "#1c1c1c", "#1f7a35"

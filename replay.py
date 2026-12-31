@@ -25,7 +25,7 @@ def labels(events):
             moved[DOWN if value[1] > 0 else UP] += abs(value[1])
         elif name == g.ZOOM:
             moved[IN if value > 0 else OUT] += abs(value)
-        elif name not in (g.START, g.STOP, g.MOVE, g.HOLD):
+        elif name not in (g.START, g.STOP, g.MOVE, g.HOLD, g.PAN, g.DRAG_START, g.DRAG_END):
             out[name] += 1
     out.update(k for k, v in moved.items() if v > 0.2)
     return out

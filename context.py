@@ -1,6 +1,7 @@
-"""看前台是什么窗口：地图、幻灯片放映、视频，还是别的。以后同一个手势可以在不同地方做不同的事。只在 Windows 上能用。
+"""看前台是什么窗口：地图、幻灯片放映、视频，还是别的。同一个手势在不同地方做不同的事，见 control.py。
+只在 Windows 上能用。
 
-现在只是试验，还没有接到控制里。单独运行会每半秒看一次前台窗口，变了就打印出来，用来核对下面的关键词：
+单独运行会每半秒看一次前台窗口，变了就打印出来，用来核对下面的关键词：
     .venv\\Scripts\\python.exe context.py
 """
 import ctypes
@@ -62,6 +63,14 @@ def foreground():
             exe = Path(path.value).name
         kernel32.CloseHandle(handle)
     return exe, cls.value, title.value
+
+
+def current():
+    """现在前台是哪种场景。出错就当作“别的”。"""
+    try:
+        return classify(*foreground())
+    except OSError:
+        return OTHER
 
 
 if __name__ == "__main__":

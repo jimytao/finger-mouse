@@ -6,8 +6,10 @@ import time
 import unittest
 from ctypes import wintypes
 
+import context
 import control as c
 import gestures as g
+import media
 
 TAP_TAB = [("down", c.TAB), ("up", c.TAB)]
 BACK_TAB = [("down", c.SHIFT), *TAP_TAB, ("up", c.SHIFT)]
@@ -137,6 +139,84 @@ class MouseHook(ctypes.Structure):
 class KeyHook(ctypes.Structure):
     _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
                 ("time", wintypes.DWORD), ("dwExtraInfo", c.ULONG_PTR)]
+
+
+class Scenes(unittest.TestCase):
+    """同一个手势看前台场景做不同的事。场景是假的，不看真窗口；也不会真的切歌。"""
+
+    def make(self, scene):
+        self.sent, self.skips = [], []
+        ctl = c.Controller(lambda *a: self.sent.extend(a), lambda: (500, 400), lambda: scene, self.skips.append)
+        ctl.turn(True)
+        return ctl
+
+    def test_pinch_drags_the_map_with_the_left_button(self):
+        ctl = self.make(context.MAP)
+        ctl.handle(0, [(g.DRAG_START, 0.0)], False, True)
+        ctl.handle(.03, [(g.SCROLL, (0.0, 0.1)), (g.PAN, (0.05, 0.1))], False, True)
+        ctl.handle(.06, [(g.DRAG_END, 0.0)], False, False)
+        self.assertEqual(self.sent[0], ("left", 0x2))
+        self.assertEqual(self.sent[-1], ("left", 0x4))
+        moves = [v for kind, v in self.sent if kind == "move"]
+        self.assertEqual(len(moves), 1)
+        self.assertGreater(moves[0][0], 500)
+        self.assertGreater(moves[0][1], 400)
+        self.assertNotIn("wheel", [kind for kind, _ in self.sent])
+
+    def test_pinch_scrolls_elsewhere(self):
+        ctl = self.make(context.OTHER)
+        ctl.handle(0, [(g.DRAG_START, 0.0)], False, True)
+        ctl.handle(.03, [(g.SCROLL, (0.0, 0.5)), (g.PAN, (0.1, 0.5))], False, True)
+        ctl.handle(.06, [(g.DRAG_END, 0.0)], False, False)
+        self.assertEqual(self.sent, [("wheel", 360)])
+
+    def test_left_button_is_let_go_when_the_hand_is_gone(self):
+        ctl = self.make(context.MAP)
+        ctl.handle(0, [(g.DRAG_START, 0.0), (g.PAN, (0.1, 0.0))], False, True)
+        ctl.handle(.1, [], False, True)
+        ctl.handle(.2, [], False, False)
+        self.assertNotIn(("left", 0x4), self.sent)          # 一两帧没看到手，先不松
+        ctl.handle(.1 + c.GRAB_LOST + .05, [], False, False)
+        self.assertEqual(self.sent[-1], ("left", 0x4))
+        ctl.handle(2, [(g.PAN, (0.1, 0.0))], False, False)
+        self.assertEqual(self.sent[-1], ("left", 0x4))       # 松开后不会再拖
+
+    def test_left_button_is_let_go_on_stop_and_off(self):
+        for last in ([(g.STOP, 0.0)], [(g.ZOOM, 0.01)], None):
+            ctl = self.make(context.MAP)
+            ctl.handle(0, [(g.DRAG_START, 0.0), (g.PAN, (0.1, 0.0))], False, True)
+            if last:
+                ctl.handle(.03, last, False, True)
+            else:
+                ctl.turn(False)
+            self.assertEqual(self.sent.count(("left", 0x4)), 1)
+
+    def test_palm_swipe_turns_slides_and_seeks_video(self):
+        for scene in (context.SLIDES, context.VIDEO):
+            ctl = self.make(scene)
+            ctl.handle(0, [(g.PAGE_NEXT, 0.0), (g.PAGE_PREV, 0.0)], False)
+            self.assertEqual(self.sent, [("down", c.RIGHT), ("up", c.RIGHT), ("down", c.LEFT), ("up", c.LEFT)])
+            self.assertEqual(self.skips, [])
+
+    def test_palm_swipe_skips_tracks_elsewhere(self):
+        ctl = self.make(context.OTHER)
+        ctl.handle(0, [(g.PAGE_NEXT, 0.0), (g.PAGE_PREV, 0.0)], False)
+        self.assertEqual((self.sent, self.skips), ([], [True, False]))
+
+    def test_without_the_media_package_it_presses_media_keys(self):
+        sent = []
+        ctl = c.Controller(lambda *a: sent.extend(a), scene=lambda: context.OTHER,
+                           skipper=None)
+        ctl.skip = media.Skipper(ctl._media_key, available=False)
+        ctl.turn(True)
+        ctl.handle(0, [(g.PAGE_NEXT, 0.0)], False)
+        self.assertEqual(sent, [("down", c.MEDIA_NEXT), ("up", c.MEDIA_NEXT)])
+
+    def test_the_playing_session_is_picked(self):
+        sessions = ["paused video", "music", "other music"]
+        status = {"paused video": "other", "music": "playing", "other music": "playing"}
+        self.assertEqual(media.playing(sessions, status.get), "music")
+        self.assertIsNone(media.playing(sessions[:1], status.get))
 
 
 class RealInput(unittest.TestCase):
