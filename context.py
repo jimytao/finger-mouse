@@ -1,0 +1,82 @@
+"""看前台是什么窗口：地图、幻灯片放映、视频，还是别的。以后同一个手势可以在不同地方做不同的事。只在 Windows 上能用。
+
+现在只是试验，还没有接到控制里。单独运行会每半秒看一次前台窗口，变了就打印出来，用来核对下面的关键词：
+    .venv\\Scripts\\python.exe context.py
+"""
+import ctypes
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+MAP, SLIDES, VIDEO, OTHER = "map", "slides", "video", "other"
+
+# ---- 可以调的关键词（都用小写）----
+BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe",
+            "360se.exe", "360chrome.exe", "qqbrowser.exe", "sogouexplorer.exe"}
+MAP_WORDS = ("google maps", "google 地图", "google 地圖", "bing maps", "必应地图", "百度地图", "高德地图",
+             "openstreetmap", "apple maps")
+SLIDE_WORDS = ("google slides", "google 幻灯片", "google 簡報")
+SLIDESHOW_WORDS = ("slide show", "幻灯片放映", "投影片放映")    # PowerPoint 放映窗口的标题
+VIDEO_WORDS = ("youtube", "bilibili", "哔哩哔哩", "netflix", "优酷", "爱奇艺", "腾讯视频", "disney+", "prime video")
+VIDEO_APPS = {"vlc.exe", "potplayermini64.exe", "potplayermini.exe", "mpc-hc64.exe", "mpc-be64.exe",
+              "microsoft.media.player.exe"}
+
+
+def classify(exe, cls, title):
+    """由前台窗口的程序名、窗口类名和标题，猜它是哪种场景。"""
+    exe, low = exe.lower(), title.lower()
+    if exe == "powerpnt.exe":
+        # 只有放映时才算：编辑时按左右键会移动文字光标
+        return SLIDES if cls == "screenClass" or any(w in low for w in SLIDESHOW_WORDS) else OTHER
+    if exe in BROWSERS:
+        for words, kind in ((MAP_WORDS, MAP), (SLIDE_WORDS, SLIDES), (VIDEO_WORDS, VIDEO)):
+            if any(w in low for w in words):
+                return kind
+        return OTHER
+    return VIDEO if exe in VIDEO_APPS else OTHER
+
+
+def foreground():
+    """前台窗口的 (程序名, 窗口类名, 标题)。看不到就是空字符串。"""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return "", "", ""
+    title, cls = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(hwnd, title, 512)
+    user32.GetClassNameW(hwnd, cls, 256)
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    exe = ""
+    handle = kernel32.OpenProcess(0x1000, False, pid.value)      # 只要查询名字的最低权限
+    if handle:
+        path, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        if kernel32.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
+            exe = Path(path.value).name
+        kernel32.CloseHandle(handle)
+    return exe, cls.value, title.value
+
+
+if __name__ == "__main__":
+    from lang import T
+    print(T("切换到不同窗口看看，Ctrl+C 退出", "Switch between windows to see them. Ctrl+C quits"))
+    last = None
+    try:
+        while True:
+            start = time.perf_counter()
+            seen = foreground()
+            took = (time.perf_counter() - start) * 1000
+            if seen != last:
+                last = seen
+                print(f"{classify(*seen):7} {took:5.2f} ms  {seen[0]:24} {seen[1]:28} {seen[2]}")
+                sys.stdout.flush()
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
