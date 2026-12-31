@@ -243,6 +243,12 @@ class Gestures(unittest.TestCase):
         tuck = pose(index=.35, middle=.7, ring=.9, pinky=.9, y=.12, press=1)
         self.check(BEGIN + path(O, (.4, a), (.4, a), (.25, low), (.6, low), (.1, tuck), (.3, tuck)), g.START, g.DESKTOP)
 
+    def test_relaxing_hand_after_two_fingers_is_not_desktop(self):
+        """两指手势做完，手放松垂下来，不能算往下挥。"""
+        low = pose(index=.4, middle=.5, ring=.6, pinky=.6, y=.1)
+        for sec in (.3, .4, .6):
+            self.check(BEGIN + path(O, (.3, two()), (.3, two()), (sec, low), (.8, low)), g.START)
+
     def test_fist_while_lowering_two_fingers_is_not_desktop(self):
         for sec in (.15, .25, .4):
             low = fist(y=.12)

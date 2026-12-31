@@ -92,6 +92,7 @@ REPEAT_EVERY = 0.5       # 之后每隔多久切一个（秒）
 SWIPE_CONFIRM = 0.1      # 挥完后两指还要保持多久才算。握拳时指尖也会往下，但手形马上就变了（秒）
 SWIPE_ROOT = 0.4         # 往下挥时指根也下移了这么多（手掌长度），就不会是握拳，手形放宽一点也算
 SWIPE_DOWN_INDEX = 0.45  # 放宽后食指至少还要这么直。挥下来后两指朝着镜头，中指看起来像收着，实测食指约 0.5~0.6
+SWIPE_DOWN_REST = 0.15   # 放宽时无名指和小指要收得这么紧。真挥下来时它们几乎完全收着；手放松垂下时约 0.2，不能算
 SWIPE_LOW = 1.5          # 往下挥完后这么久内，食指不够直（SWIPE_LOW_INDEX）就不当成在用鼠标，免得误点（秒）
 SWIPE_LOW_INDEX = 0.68
 SWIPE_RETURN = 1.0       # 挥完后多久内忽略其他方向，那是手在收回来（秒）
@@ -559,7 +560,7 @@ class HandGestures:
 
     def _still_two(self):
         """往下挥完，两指朝着镜头时的样子：食指没收起来，无名指和小指收着。"""
-        return self.raw in (POINT, OTHER) and self.fingers[0] > SWIPE_DOWN_INDEX and self.fingers[2:].max() < FOLDED
+        return self.raw in (POINT, OTHER) and self.fingers[0] > SWIPE_DOWN_INDEX and self.fingers[2:].max() < SWIPE_DOWN_REST
 
     def _just_swiped_down(self, t):
         """正在往下挥，或者刚挥完手还没变样子：看起来像只伸食指，其实不是。"""
