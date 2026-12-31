@@ -17,7 +17,7 @@ CALL, THUMB, OTHER = "call", "thumb", "other"
 
 # 事件：每个事件是 (名字, 数值)，只有滚动、缩放、移动和停住鼠标用到数值
 START, STOP = "start", "stop"
-SCROLL = "scroll"            # 捏住拖动，数值 = 这一帧手移动了多少（手掌长度，向下为正）
+SCROLL = "scroll"            # 捏住拖动，数值 = (右移, 下移)：这一帧页面该跟着手走多少（手掌长度）
 NEXT_WINDOW, PREV_WINDOW = "next_window", "prev_window"
 DESKTOP = "desktop"          # 全部最小化，再来一次就恢复
 ZOOM = "zoom"                # 双手缩放，数值 = 两手拉开了多少个手掌，靠近是负数
@@ -57,7 +57,12 @@ PINCH_RELEASE = 0.15     # 比捏得最紧时分开这么多，就算“松开�
 PINCH_OPEN = 0.45        # 两指张开到过这么大，再捏才算；手放松时两指本来就靠得近
 POSE_HOLD = 0.06         # 手形保持多久才认（秒）
 SCROLL_SLACK = 0.03      # 拖动时手抖在这个范围内页面不动（手掌长度）
-SCROLL_DEADZONE = 0.12   # 捏住后移动超过多少才开始滚动（手掌长度）
+SCROLL_DEADZONE = 0.12   # 捏住后移动超过多少才开始滚动（手掌长度）。走完这一段时的方向决定锁不锁
+# 方向锁定，学的是 Chromium 触屏滚动的“轨道”：开头基本是直的，就只往这个方向滚，手歪一点也不会斜着走；
+# 开头明显是斜的，就自由拖动，像看地图
+SCROLL_LOCK = 1.25       # 一个方向走的比另一个方向多这么多倍，算直的（约 39 度以内）。Chromium 也用 1.25
+SCROLL_UNLOCK = 0.30     # 锁住后，横着走了这么多、而主方向还没走这么多，就解锁变成自由拖动（手掌长度）。
+                         # 主方向先走够了，两边都从零再算，所以顺着滚时手慢慢歪不会解锁
 
 SWIPE_SPEED = 2.5        # 两指挥动的最低速度（手掌长度/秒）
 SWIPE_SIDE = 0.40        # 左右挥的最小距离（手掌长度），越小越灵敏。实测误动最多 0.35
@@ -282,14 +287,15 @@ class HandGestures:
         self.active, self.last_action = True, t
         return [(START, 0.0)]
 
-    # ---- 捏住上下移动：滚动 ----
+    # ---- 捏住拖动：滚动，任意方向 ----
     def _drag(self, t):
-        x, y = self.hist[-1][1:3]
+        here = np.array(self.hist[-1][1:3])
         if self.pose != PINCH:
             self.drag = None
             return []
         if self.drag is None:
-            self.drag = {"x": x, "y": y, "moved": False, "last": y, "zoomed": False}
+            self.drag = {"from": here, "moved": False, "last": here, "zoomed": False,
+                         "axis": None, "along": 0.0, "off": 0.0}
             return []
         if self.drag["zoomed"]:
             return []        # 刚用双手缩放过，另一只手先松开了，这只松开前不滚动
@@ -297,18 +303,31 @@ class HandGestures:
             return []        # 看起来刚松开，页面立刻停住；万一只是一帧抖动，下一帧会补上
         d = self.drag
         if not d["moved"]:
-            dx, dy = abs(x - d["x"]) / self.size, abs(y - d["y"]) / self.size
-            if dy < SCROLL_DEADZONE or dy < dx:
+            dx, dy = np.abs(here - d["from"]) / self.size
+            if math.hypot(dx, dy) < SCROLL_DEADZONE:
                 return []
-            d["moved"], d["last"] = True, y
+            # 0 = 只左右，1 = 只上下，None = 自由
+            d["axis"] = 1 if dy >= SCROLL_LOCK * dx else 0 if dx >= SCROLL_LOCK * dy else None
+            d["moved"], d["last"] = True, here
             return []
         # 页面像被一根很短的绳子牵着：手抖或停住时不动，真的移动才跟
-        step, slack = (y - d["last"]) / self.size, SCROLL_SLACK
-        if abs(step) <= slack:
+        step = (here - d["last"]) / self.size
+        far = float(np.linalg.norm(step))
+        if far <= SCROLL_SLACK:
             return []
-        step -= math.copysign(slack, step)
-        d["last"] += step * self.size
-        return [(SCROLL, step)]
+        step = step * (1 - SCROLL_SLACK / far)
+        d["last"] = d["last"] + step * self.size
+        if d["axis"] is not None:
+            main = d["axis"]
+            d["along"] += abs(step[main])
+            d["off"] += abs(step[1 - main])
+            if d["off"] > SCROLL_UNLOCK:
+                d["axis"] = None             # 明显横着走了：解锁
+            else:
+                if d["along"] > SCROLL_UNLOCK:
+                    d["along"] = d["off"] = 0.0
+                step[1 - main] = 0.0
+        return [(SCROLL, (float(step[0]), float(step[1])))]
 
     # ---- 只伸食指：移动鼠标；大拇指按一下：点击 ----
     def _point(self, t):

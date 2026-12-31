@@ -22,7 +22,7 @@ def labels(events):
     out, moved = Counter(), Counter()
     for name, value in events:
         if name == g.SCROLL:
-            moved[DOWN if value > 0 else UP] += abs(value)
+            moved[DOWN if value[1] > 0 else UP] += abs(value[1])
         elif name == g.ZOOM:
             moved[IN if value > 0 else OUT] += abs(value)
         elif name not in (g.START, g.STOP, g.MOVE, g.HOLD):

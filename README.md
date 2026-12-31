@@ -36,7 +36,7 @@ Your hand shape chooses the action. Moving your hand gives the direction.
 |---|---|
 | Start tracking | Open palm, fastest with fingers up, waving is fine |
 | Stop tracking | Make a fist |
-| Scroll | Pinch thumb and index finger, drag up or down |
+| Scroll | Pinch thumb and index finger and drag in any direction. Start roughly straight and it stays up/down (or left/right) even if your hand drifts; start at a slant and it moves freely, like a map. To leave the straight line, move clearly sideways |
 | Zoom | Open both palms, pinch with both, then pull apart or move together |
 | Move the mouse | Point with your index finger only. Slow is precise, fast goes far |
 | Click | Keep pointing, open your thumb, then press it back in. Twice for a double click |
@@ -64,8 +64,8 @@ Camera pictures are processed in memory on your computer. They are never saved o
 
 The settings are at the top of each file:
 
-- `control.py`: scroll speed `SCROLL_GAIN`, mouse speed `AIM_SLOW` and `AIM_FAST`, zoom speed `ZOOM_STEP`
-- `gestures.py`: how each gesture is recognized
+- `control.py`: scroll speed `SCROLL_GAIN` (both directions), mouse speed `AIM_SLOW` and `AIM_FAST`, zoom speed `ZOOM_STEP`
+- `gestures.py`: how each gesture is recognized. `SCROLL_LOCK` and `SCROLL_UNLOCK` set how easily scrolling locks to one direction
 
 `record.bat` records you doing the zoom gestures. `replay.py` then checks how many were recognized. Comments in the code are in Chinese.
 

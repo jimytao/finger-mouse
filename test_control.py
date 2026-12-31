@@ -25,14 +25,25 @@ class Mapping(unittest.TestCase):
 
     def test_off_by_default(self):
         ctl = c.Controller(lambda *a: self.sent.extend(a))
-        ctl.handle(0, [(g.DESKTOP, 0.0), (g.SCROLL, 1.0)], False)
+        ctl.handle(0, [(g.DESKTOP, 0.0), (g.SCROLL, (1.0, 1.0))], False)
         self.assertEqual(self.sent, [])
 
     def test_scroll_follows_hand_and_keeps_remainder(self):
         for i in range(100):
-            self.ctl.handle(i / 30, [(g.SCROLL, -0.0101)], False)
+            self.ctl.handle(i / 30, [(g.SCROLL, (0.0, -0.0101))], False)
         self.assertTrue(all(kind == "wheel" and v < 0 for kind, v in self.sent))
         self.assertAlmostEqual(sum(v for _, v in self.sent), -1.01 * c.SCROLL_GAIN, delta=1.5)
+
+    def test_sideways_scroll_follows_hand(self):
+        """手往右，内容也往右，也就是视野往左：横向滚轮是负数。"""
+        for i in range(100):
+            self.ctl.handle(i / 30, [(g.SCROLL, (0.0101, 0.0))], False)
+        self.assertTrue(all(kind == "hwheel" and v < 0 for kind, v in self.sent))
+        self.assertAlmostEqual(sum(v for _, v in self.sent), -1.01 * c.SCROLL_GAIN, delta=1.5)
+
+    def test_slanted_scroll_sends_both(self):
+        self.ctl.handle(0, [(g.SCROLL, (-0.25, 0.5))], False)
+        self.assertEqual(self.sent, [("wheel", 360), ("hwheel", 180)])
 
     def test_letting_go_picks_window(self):
         self.ctl.handle(0, [(g.NEXT_WINDOW, 0.0)], True)
@@ -145,7 +156,8 @@ class RealInput(unittest.TestCase):
         def mouse(code, msg, lparam):
             e = ctypes.cast(lparam, ctypes.POINTER(MouseHook)).contents
             if code >= 0 and e.dwExtraInfo == c.MARK:
-                got.append(("wheel", ctypes.c_short(e.mouseData >> 16).value) if msg == 0x20A else ("mouse", msg))
+                wheel = {0x20A: "wheel", 0x20E: "hwheel"}.get(msg)
+                got.append((wheel, ctypes.c_short(e.mouseData >> 16).value) if wheel else ("mouse", msg))
                 return 1
             return u.CallNextHookEx(None, code, msg, lparam)
 
@@ -173,7 +185,7 @@ class RealInput(unittest.TestCase):
             self.assertTrue(all(hooks) and len(hooks) == 2, "拦截没装上，不发送任何按键")
             ctl = c.Controller()
             ctl.turn(True)
-            ctl.handle(0, [(g.SCROLL, 0.5), (g.SCROLL, -0.25)], False)
+            ctl.handle(0, [(g.SCROLL, (0.0, 0.5)), (g.SCROLL, (0.25, -0.25))], False)
             ctl.handle(1, [(g.NEXT_WINDOW, 0.0)], True)
             ctl.handle(2, [(g.PREV_WINDOW, 0.0)], False)
             ctl.handle(3, [(g.DESKTOP, 0.0), (g.VOICE, 0.0), (g.PLAY, 0.0)], False)
@@ -186,7 +198,7 @@ class RealInput(unittest.TestCase):
             for h in hooks:
                 u.UnhookWindowsHookEx(h)
             u.PostThreadMessageW(ready.tid, 0x12, 0, 0)
-        self.assertEqual(got, [("wheel", 360), ("wheel", -180), ("down", c.ALT), *TAP_TAB, *BACK_TAB, ("up", c.ALT),
+        self.assertEqual(got, [("wheel", 360), ("wheel", -180), ("hwheel", -180), ("down", c.ALT), *TAP_TAB, *BACK_TAB, ("up", c.ALT),
                                *SHORTCUTS, ("down", c.CTRL), ("wheel", 120), ("up", c.CTRL), ("mouse", 0x200), ("mouse", 0x201), ("mouse", 0x202)])
 
 

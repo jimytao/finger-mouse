@@ -6,7 +6,7 @@ from ctypes import wintypes
 import gestures as g
 
 # ---- 可以调的参数 ----
-SCROLL_GAIN = 720        # 手移动一个手掌的长度，滚多少（滚轮一格是 120）。嫌慢就调大
+SCROLL_GAIN = 720        # 手移动一个手掌的长度，滚多少（滚轮一格是 120）。上下左右都用它。嫌慢就调大
 ZOOM_STEP = 0.25         # 两手拉开几分之几个手掌，放大一格。嫌慢就调小。实测舒服地拉一次约 1.2 个手掌
 AIM_SLOW = 0.16          # 手指慢慢动时，移动一个手掌的长度，鼠标走屏幕宽度的几分之几。嫌抖就调小
 AIM_FAST = 0.90          # 手指快速动时走多少。嫌慢就调大
@@ -72,13 +72,13 @@ class Trail:
 
 
 def send(*actions):
-    """actions: ("wheel", 数量) / ("move", (x, y)) / ("click", 0) / ("down", 键) / ("up", 键)。一次发完，中间不会插进别的按键。"""
+    """actions: ("wheel", 数量) / ("hwheel", 数量，正数往右) / ("move", (x, y)) / ("click", 0) / ("down", 键) / ("up", 键)。一次发完，中间不会插进别的按键。"""
     actions = [x for a in actions for x in ([("left", 0x2), ("left", 0x4)] if a[0] == "click" else [a])]
     items = (INPUT * len(actions))()
     for item, (kind, value) in zip(items, actions):
-        if kind == "wheel":
+        if kind in ("wheel", "hwheel"):
             item.type = 0
-            item.u.mi = MOUSEINPUT(0, 0, value & 0xFFFFFFFF, 0x0800, 0, MARK)
+            item.u.mi = MOUSEINPUT(0, 0, value & 0xFFFFFFFF, 0x0800 if kind == "wheel" else 0x1000, 0, MARK)
         elif kind == "left":
             item.type = 0
             item.u.mi = MOUSEINPUT(0, 0, 0, value, 0, MARK)
@@ -102,13 +102,14 @@ class Controller:
         self.at = None               # 鼠标应该在的位置，带小数，这样慢慢移动也不会丢
         self.trail = Trail()
         self.rest = 0.0              # 不足一个滚轮单位的零头，留到下一帧
+        self.side_rest = 0.0         # 横向滚轮的零头
         self.zoom_rest = 0.0         # 不足一格的缩放
         self.switching = False       # 换窗口列表正开着，Alt 按住没放
         self.since = self.until = 0.0
 
     def turn(self, on):
         self.commit()
-        self.on, self.rest, self.zoom_rest = on, 0.0, 0.0
+        self.on, self.rest, self.side_rest, self.zoom_rest = on, 0.0, 0.0, 0.0
 
     def commit(self):
         """放开 Alt，切到选中的窗口。"""
@@ -144,12 +145,16 @@ class Controller:
         if not self.on:
             return
         for name, value in events:
-            if name == g.SCROLL:         # 页面跟着手走：手往上，页面内容也往上
-                self.rest += value * SCROLL_GAIN
-                whole = int(self.rest)
-                if whole:
-                    self.rest -= whole
-                    self.send(("wheel", whole))
+            if name == g.SCROLL:         # 页面跟着手走：手往上，内容也往上；手往右，内容也往右（视野往左）
+                right, down = value
+                self.rest += down * SCROLL_GAIN
+                self.side_rest -= right * SCROLL_GAIN
+                whole, side = int(self.rest), int(self.side_rest)
+                self.rest -= whole
+                self.side_rest -= side
+                wheels = [a for a in (("wheel", whole), ("hwheel", side)) if a[1]]
+                if wheels:
+                    self.send(*wheels)
             elif name == g.ZOOM:
                 self.commit()
                 self.zoom_rest += value / ZOOM_STEP

@@ -101,14 +101,15 @@ class DemoPage:
     SPEED = 220              # 手移动一个手掌的长度，页面移动多少像素
 
     def __init__(self):
-        self.pos, self.ring, self.zoom = 0.0, 0, 1.0
+        self.pos, self.side, self.ring, self.zoom = 0.0, 0.0, 0, 1.0
         self.dot, self.trail = np.array([VIEW_W / 2, VIEW_H / 2]), control.Trail()
 
     def feed(self, t, events):
         self.ring = max(self.ring - 1, 0)
         for name, value in events:
             if name == g.SCROLL:
-                self.pos += value * self.SPEED
+                self.side += value[0] * self.SPEED
+                self.pos += value[1] * self.SPEED
             elif name == g.ZOOM:
                 self.zoom = min(max(self.zoom * 1.1 ** (value / control.ZOOM_STEP), 0.5), 2.0)
             elif name == g.MOVE:
@@ -132,6 +133,9 @@ class DemoPage:
         left, top, right, bottom = VIEW_W - 250, 240, VIEW_W - 14, VIEW_H - 80
         d.rectangle((left, top, right, bottom), fill=(250, 250, 250, 215))
         gap, size = int(46 * self.zoom), int(18 * self.zoom)
+        step = int(60 * self.zoom)          # 竖着的格线跟着左右拖动走，看得出横向移动
+        for x in range(left + int(self.side % step), right, step):
+            d.line((x, top, x, bottom), fill=(200, 210, 230, 255), width=1)
         first = int((-self.pos) // gap)
         for i in range(first, first + (bottom - top) // gap + 2):
             y = top + i * gap + self.pos

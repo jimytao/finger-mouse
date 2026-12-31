@@ -11,18 +11,21 @@ BEGIN = hold(1)
 
 
 moves = []        # 上一次 play() 里鼠标的移动
+sideways = []     # 上一次 play() 里每次滚动的左右分量
 
 
 def play(frames, distance=.6, left=False, seed=0, flip_label=False):
-    """返回 (除滚动外的事件名, 滚动总量)。"""
+    """返回 (除滚动外的事件名, 上下滚动总量)。左右分量记在 sideways 里。"""
     tracker, names, total = g.Tracker(), [], 0.0
     moves.clear()
+    sideways.clear()
     for i, (t, pts, world) in enumerate(views(frames, distance, left, seed=seed)):
         side = "Left" if left != (flip_label and i % 3 == 0) else "Right"
         for _, _, events in tracker.update(t, [(side, 0.9, pts, world)]):
             for name, value in events:
                 if name == g.SCROLL:
-                    total += value
+                    total += value[1]
+                    sideways.append(value[0])
                 elif name == g.MOVE:
                     moves.append(value)
                 elif name != g.HOLD:
@@ -38,7 +41,7 @@ def play_both(right, left, distance=.7, seed=0, drop=()):
         dets = [("Right", .9, p, w)] + ([] if i in drop else [("Left", .9, p2, w2)])
         for *_, events in tracker.update(t, dets if i % 2 else dets[::-1]):
             for name, value in events:
-                total += abs(value) if name == g.SCROLL else 0
+                total += abs(value[0]) + abs(value[1]) if name == g.SCROLL else 0
                 zoom += value if name == g.ZOOM else 0
                 if name not in (g.SCROLL, g.ZOOM, g.HOLD, g.MOVE):
                     names.append(name)
@@ -63,6 +66,15 @@ class Gestures(unittest.TestCase):
         for names, total in self.each(frames, **kw):
             self.assertEqual(names, list(expected))
             self.assertEqual(total, 0)
+            self.assertEqual(sum(map(abs, sideways)), 0)
+
+    def drag(self, dx, dy, *then):
+        """捏住，往 (dx, dy) 拖（米），停住，松开。then: 松开前再拖到哪些位置。"""
+        p, q = pinched(.1), pinched(.1, x=dx, y=dy)
+        steps = [(.2, p), (.2, p), (.6, q), (.2, q)]
+        for x, y in then:
+            steps += [(.6, pinched(.1, x=x, y=y)), (.2, pinched(.1, x=x, y=y))]
+        return BEGIN + path(O, *steps, (.2, pose(x=steps[-1][1][8], y=steps[-1][1][9])))
 
     def test_open_palm_starts(self):
         self.check(hold(3), g.START)
@@ -87,6 +99,39 @@ class Gestures(unittest.TestCase):
                 for names, total in self.each(BEGIN + path(O, (.25, p), (.2, p), (.6, q), (.3, q), (.2, pose(y=dy)))):
                     self.assertEqual(names, [g.START])
                     self.assertGreater(total * (1 if dy > 0 else -1), 0.6)
+
+    def test_sideways_drag_scrolls_sideways(self):
+        for dx in (-.1, .1):
+            for names, total in self.each(self.drag(dx, 0)):
+                self.assertEqual((names, total), ([g.START], 0))
+                self.assertGreater(sum(sideways) * (1 if dx > 0 else -1), .6)
+
+    def test_nearly_straight_drag_stays_on_its_axis(self):
+        """手往下拖时歪了一点，页面只上下走，不会斜着走。"""
+        for names, total in self.each(self.drag(.035, .1)):
+            self.assertGreater(total, .6)
+            self.assertEqual(sum(map(abs, sideways)), 0)
+        for names, total in self.each(self.drag(.1, -.035)):
+            self.assertEqual(total, 0)
+            self.assertGreater(sum(sideways), .6)
+
+    def test_slanted_drag_moves_freely(self):
+        """一开始就明显斜着拖，像看地图，两个方向都跟着走。"""
+        for names, total in self.each(self.drag(.08, .08)):
+            self.assertGreater(total, .4)
+            self.assertGreater(sum(sideways), .4)
+
+    def test_clear_turn_sideways_unlocks(self):
+        """先往下滚，然后手停住、明显往右拖，就不再锁着上下。"""
+        for names, total in self.each(self.drag(0, .08, (.1, .08))):
+            self.assertGreater(total, .4)
+            self.assertGreater(sum(sideways), .4)
+
+    def test_long_scroll_with_slow_drift_stays_locked(self):
+        """一路往下滚很长，手慢慢往旁边偏，也一直只上下走。"""
+        for names, total in self.each(self.drag(.01, .06, (.025, .14), (.04, .22))):
+            self.assertGreater(total, 1.5)
+            self.assertEqual(sum(map(abs, sideways)), 0)
 
     def test_return_after_release_does_not_scroll(self):
         p, q = pinched(), pinched(y=.1)
