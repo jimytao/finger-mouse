@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- 只给自动测试用：一个很长的列表，看无障碍服务能不能把它滑动 -->
+        <activity android:name=".ScrollActivity" android:exported="false" />
+    </application>
+</manifest>
