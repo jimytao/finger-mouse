@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Finger Mouse</string>
+    <string name="service_description">用摄像头看到的手势滑动屏幕：捏住拇指和食指拖动就是滑动。这个服务只模拟手指滑动，不读取屏幕上的内容，也不上传任何东西。</string>
+</resources>

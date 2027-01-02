@@ -4,3 +4,8 @@ __pycache__/
 data/
 settings.json
 /*.mp4
+# Android build output
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
