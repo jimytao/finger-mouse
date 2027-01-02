@@ -34,8 +34,10 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
 import fingermouse.Controller
 import fingermouse.Detection
+import fingermouse.Global
 import fingermouse.Media
 import fingermouse.Output
+import fingermouse.SCENE_OTHER
 import fingermouse.Tracker
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -61,13 +63,14 @@ class HandService : LifecycleService(), Output {
         running = true
         notify("待机：张开手掌停一下开始")
         val screen = resources.displayMetrics
-        controller = Controller(this, PALM_SCREENS * max(screen.widthPixels, screen.heightPixels))
+        val touch = TouchService.instance
+        controller = Controller(this, touch?.width ?: screen.widthPixels.toDouble(), touch?.height ?: screen.heightPixels.toDouble())
         begin = SystemClock.uptimeMillis()
         try {
             landmarker = HandLandmarker.createFromOptions(this, HandLandmarker.HandLandmarkerOptions.builder()
                 .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
                 .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumHands(1)
+                .setNumHands(2)                        // 双手缩放要看两只手
                 .setResultListener { result, image -> onHands(result, image) }
                 .setErrorListener { e -> Log.e(TAG, "MediaPipe", e) }
                 .build())
@@ -89,6 +92,7 @@ class HandService : LifecycleService(), Output {
     override fun onDestroy() {
         running = false
         controller.end()
+        TouchService.instance?.pointer(0.0, 0.0, false)
         worker.shutdown()
         landmarker?.close()
         super.onDestroy()
@@ -146,7 +150,7 @@ class HandService : LifecycleService(), Output {
         val t = (result.timestampMs() - begin) / 1000.0
         main.post {
             if (!running) return@post
-            controller.handle(tracker.update(t, dets).flatMap { it.events })
+            controller.handle(t, tracker.update(t, dets).flatMap { it.events })
         }
     }
 
@@ -177,8 +181,30 @@ class HandService : LifecycleService(), Output {
 
     override fun status(active: Boolean) {
         this.active = active
-        notify(if (active) "识别中：捏住拖动滑屏，拇指指左右切歌，握拳停止" else "待机：张开手掌停一下开始")
+        notify(if (active) "识别中：食指移光标，拇指按一下点击，捏住拖动滑屏，握拳停止" else "待机：张开手掌停一下开始")
     }
+
+    override fun pointer(x: Double, y: Double, visible: Boolean) {
+        TouchService.instance?.pointer(x, y, visible)
+    }
+
+    override fun tap(x: Double, y: Double) {
+        TouchService.instance?.tap(x, y)
+    }
+
+    override fun pinch(x: Double, y: Double, steps: Int) {
+        TouchService.instance?.pinch(x, y, steps)
+    }
+
+    override fun global(action: Global) {
+        TouchService.instance?.global(action)
+    }
+
+    override fun voice() {
+        TouchService.instance?.voice()
+    }
+
+    override fun scene(): String = TouchService.instance?.scene() ?: SCENE_OTHER
 
     private fun notify(text: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -210,7 +236,6 @@ class HandService : LifecycleService(), Output {
         const val TAG = "FingerMouse"
         const val CHANNEL = "hands"
         const val ACTION_STOP = "fingermouse.STOP"
-        const val PALM_SCREENS = 0.5       // 手移动一个手掌的长度，手指在屏幕上划过屏幕长边的几分之几。嫌慢就调大
 
         @Volatile
         var running = false

@@ -1,5 +1,5 @@
 """给安卓版的测试造数据：用模拟的手（sim.py）做各种手势，在各种变化下交给电脑版的 gestures.py，
-把每一帧的关节坐标、认出的手形和触发的事件写进一个文本文件。安卓版的 Kotlin 测试读同一个文件，
+把每一帧的关节坐标、认出的手形和触发的事件（全部手势）写进一个文本文件。安卓版的 Kotlin 测试读同一个文件，
 检查它逐帧得出和电脑版一模一样的结果。
 
 变化学的是 robustness 测试：快慢、远近、关节抖动、像素抖动、掉帧、低帧率、遮挡、左右手标签跳。
@@ -20,8 +20,6 @@ from sim import KEYS, call, fist, hold, path, pinched, point, pose, two, views  
 IX = {k: i for i, k in enumerate(KEYS)}
 O = pose()
 BEGIN = hold(1)
-# 安卓原型用到的事件，其余（移动鼠标、点击、挥动换窗口）安卓版还没做
-KEEP = {g.START, g.STOP, g.SCROLL, g.PAN, g.DRAG_START, g.DRAG_END, g.PAGE_NEXT, g.PAGE_PREV, g.PLAY, g.VOICE}
 
 
 def relaxed(**kw):
@@ -39,6 +37,35 @@ def sideways(dx):
     def build(k, left):
         p, q = pinched(.35), pinched(.35, x=dx)
         return BEGIN + path(O, (.25, p), (.2, p), (.6 * k, q), (.3, q), (.2, pose(x=dx)), (.3, pose(x=dx)))
+    return build
+
+
+def swipe(a, b):
+    def build(k, left):
+        return BEGIN + path(O, (.5, a), (.2, a), (.22 * k, b), (.5, b), (.4, O))
+    return build
+
+
+def click(n):
+    def build(k, left):
+        p, q = point(), point(press=1)
+        tap = path(p, (.12 * k, q), (.08, q), (.12 * k, p), (.15, p))
+        return BEGIN + path(O, (.3, p), (.6, p)) + tap * n + hold(.6, p)
+    return build
+
+
+def mirrored(x0, *steps):
+    out = []
+    for sign in (1, -1):
+        o = pose(x=sign * x0)
+        out.append(hold(1, o) + path(o, *[(sec, f(x=sign * x, **kw)) for sec, f, x, kw in steps]))
+    return tuple(out)
+
+
+def zoom(a, b):
+    def build(k, left):
+        return mirrored(a, (.3, pinched, a, {}), (.3, pinched, a, {}), (.8 * k, pinched, b, {}), (.3, pinched, b, {}),
+                        (.3, pose, b, {}))
     return build
 
 
@@ -62,7 +89,22 @@ SCENARIOS = {        # 名字: 做法(k, 左手) -> 帧。k 把动作拉长（<1
     "上一首（拇指指左）": thumb_side(-1),
     "播放暂停（竖拇指）": lambda k, left: BEGIN + path(O, (.4 * k, sim.thumb_up(left)), (1, sim.thumb_up(left)), (.4, O), (.3, O)),
     "打电话": lambda k, left: BEGIN + path(O, (.3 * k, call()), (1.2, call()), (.3, O), (.3, O)),
-    "两指挥动": lambda k, left: BEGIN + path(O, (.5, two(x=-.07)), (.2, two(x=-.07)), (.22 * k, two(x=.07)), (.5, two(x=.07)), (.4, O)),
+    "下一个窗口（两指往右挥）": swipe(two(x=-.07), two(x=.07)),
+    "上一个窗口（两指往左挥）": swipe(two(x=.07), two(x=-.07)),
+    "回桌面（两指往下挥）": swipe(two(y=-.05), two(y=.08)),
+    "连续切换（挥到一边停住）": lambda k, left: BEGIN + path(O, (.5, two(x=-.07)), (.2, two(x=-.07)), (.22 * k, two(x=.07)), (2.0, two(x=.07)), (.4, O)),
+    "食指移动": lambda k, left: BEGIN + path(O, (.3, point()), (.5, point()), (.8 * k, point(x=.08, y=-.05)), (.4, point(x=.08, y=-.05)),
+                                         (.6 * k, point(x=-.04, y=.03)), (.4, point(x=-.04, y=.03))),
+    "点击": click(1),
+    "双击": click(2),
+    "放大（双手拉开）": zoom(.07, .16),
+    "缩小（双手靠近）": zoom(.16, .08),
+    "误：双手捏住一起移动": lambda k, left: mirrored(.1, (.3, pinched, .1, {}), (.3, pinched, .1, {}), (.6 * k, pinched, .1, {"y": .08}),
+                                                  (.4 * k, pinched, .1, {"y": -.05}), (.3, pose, .1, {})),
+    "误：两指慢慢移动": lambda k, left: BEGIN + path(O, (.5, two(x=-.06)), (.3, two(x=-.06)), (1.6 * k, two(x=.06)), (.5, two(x=.06)), (.4, O)),
+    "误：两指往上挥": lambda k, left: BEGIN + path(O, (.3, two(y=.07)), (.3, two(y=.07)), (.2 * k, two(y=-.06)), (.4, two(y=-.06))),
+    "误：指着的食指弯下来": lambda k, left: BEGIN + path(O, (.3, point(press=1)), (.5, point(press=1)), (.2 * k, point(press=1, index=.55)),
+                                                  (.3, point(press=1, index=.55)), (.5 * k, point(press=1, index=.55, y=.06)), (.3, point(press=1))),
     "误：放松的手随便动": lambda k, left: BEGIN + path(O, (.4, relaxed()), *[
         (.6 * k, relaxed(x=x, y=y)) for x, y in np.random.default_rng(7).uniform(-.06, .06, (6, 2))]),
     "误：捏住不动": lambda k, left: BEGIN + path(O, (.2, pinched()), (1.2, pinched()), (.2, O), (.4, O)),
@@ -110,26 +152,37 @@ def num(x):
     return repr(float(x))
 
 
-def run(out, name, frames, left, v, seed):
+def value(val):
+    vals = list(val) if isinstance(val, tuple) else [val]
+    return ":".join(num(x) for x in vals + [0.0] * (3 - len(vals)))
+
+
+def run(out, name, hands, v, seed):
+    """hands: [(帧, 是不是左手)]，一只或两只手。"""
     tracker, rng = g.Tracker(), np.random.default_rng(1000 + seed)
     step = 30 // v["fps"]
     burst = int(rng.integers(len(BEGIN) + 10, len(BEGIN) + 60)) if v["burst"] else None
+    streams = [views(frames, v["distance"], left, noise=v["noise"], seed=seed + 9 * n) for n, (frames, left) in enumerate(hands)]
     out.write(f"run {name}\n")
-    for i, (t, pts, world) in enumerate(views(frames, v["distance"], left, noise=v["noise"], seed=seed)):
+    for i, frame in enumerate(zip(*streams)):
         if i % step:
             continue
         dets = []
-        if not (rng.random() < v["drop"] or (burst is not None and burst <= i < burst + v["burst"])):
+        for (t, pts, world), (_, left) in zip(frame, hands):
+            if rng.random() < v["drop"] or (burst is not None and burst <= i < burst + v["burst"]):
+                continue
             pts, world = damage(pts, world, v, rng)
             side = "Left" if left != (v["flip"] and i % 3 == 0) else "Right"
             dets.append((side, .9, pts, world))
+        if i % 2 == 0:
+            dets = dets[::-1]
+        t = frame[0][0]
         out.write(f"f {num(t)} {len(dets)}\n")
         for side, score, pts, world in dets:
             out.write(f"d {side} {score} " + " ".join(f"{x:.3f}" for x in pts.ravel()) + " "
                       + " ".join(f"{x:.6f}" for x in world.ravel()) + "\n")
         for _, hand, events in tracker.update(t, dets):
-            kept = [f"{e}:{num(val[0])}:{num(val[1])}" if isinstance(val, tuple) else f"{e}:{num(val)}:0.0"
-                    for e, val in events if e in KEEP]
+            kept = [f"{e}:{value(val)}" for e, val in events]
             out.write(f"r {hand.pose} {hand.raw} {' '.join(kept)}".rstrip() + "\n")
     out.write("end\n")
 
@@ -143,7 +196,12 @@ def main(target):
                 v = {**BASE, **mods}
                 for left in (False, True):
                     seed = 3 * left + len(vname)
-                    run(out, f"{sname}|{vname}|{'左手' if left else '右手'}", transform(build(v["k"], left), v), left, v, seed)
+                    built = build(v["k"], left)
+                    if isinstance(built, tuple):      # 双手
+                        hands = [(transform(f, v), n == 1) for n, f in enumerate(built)]
+                    else:
+                        hands = [(transform(built, v), left)]
+                    run(out, f"{sname}|{vname}|{'左手' if left else '右手'}", hands, v, seed)
                     runs += 1
     print(f"{runs} runs -> {target}")
 

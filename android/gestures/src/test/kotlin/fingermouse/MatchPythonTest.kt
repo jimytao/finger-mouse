@@ -45,14 +45,14 @@ class MatchPythonTest {
                         for (out in outs) {
                             val want = input.readLine().split(" ")
                             val got = listOf("r", out.hand.pose, out.hand.raw)
-                            val wantEvents = want.drop(3).map { e -> e.split(":").let { Triple(it[0], it[1].toDouble(), it[2].toDouble()) } }
+                            val wantEvents = want.drop(3).map { e -> e.split(":").let { Event(it[0], it[1].toDouble(), it[2].toDouble(), it[3].toDouble()) } }
                             val same = want.take(3) == got && wantEvents.size == out.events.size &&
-                                wantEvents.zip(out.events).all { (w, e) -> w.first == e.name && abs(w.second - e.x) < 1e-9 && abs(w.third - e.y) < 1e-9 }
+                                wantEvents.zip(out.events).all { (w, e) -> w.name == e.name && abs(w.x - e.x) < 1e-9 && abs(w.y - e.y) < 1e-9 && abs(w.z - e.z) < 1e-9 }
                             if (!same && !bad) {
                                 bad = true
                                 if (wrong.size < 15) wrong.add("$name  t=$t  电脑版: ${want.drop(1)}  Kotlin: ${got.drop(1)} ${out.events}")
                             }
-                            fired += out.events.map { it.name }.filter { it != SCROLL && it != PAN && it != DRAG_START && it != DRAG_END }
+                            fired += out.events.map { it.name }.filter { it !in setOf(SCROLL, PAN, DRAG_START, DRAG_END, MOVE, HOLD, ZOOM) }
                         }
                     }
                     "end" -> {

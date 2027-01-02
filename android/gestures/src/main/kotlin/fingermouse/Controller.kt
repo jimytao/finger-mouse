@@ -8,7 +8,23 @@ import kotlin.math.min
 
 enum class Media { NEXT, PREVIOUS, PLAY_PAUSE }
 
-/** 真正去操作手机的那一边（无障碍服务、媒体键）。 */
+/** 手机上对应电脑快捷键的系统操作。 */
+enum class Global { BACK, HOME, LAST_APP }
+
+const val MAP = "map"
+const val SCENE_OTHER = "other"
+
+/** 前台 App 是哪种场景。地图里捏住拖动是自由拖，别处是锁方向的滚动，和电脑版一样。 */
+object Scenes {
+    val MAPS = setOf(
+        "com.google.android.apps.maps", "com.autonavi.minimap", "com.baidu.BaiduMap", "com.tencent.map",
+        "com.sogou.map.android.maps", "net.osmand", "net.osmand.plus", "com.here.app.maps", "app.organicmaps",
+        "com.mapswithme.maps.pro", "com.google.earth")
+
+    fun classify(pkg: String?): String = if (pkg != null && pkg in MAPS) MAP else SCENE_OTHER
+}
+
+/** 真正去操作手机的那一边（无障碍服务、媒体键）。坐标都是屏幕像素。 */
 interface Output {
     fun dragBegin()
     /** 手指往右、往下移动多少像素。页面跟着手走：手往上，手指也往上划，内容往上走。 */
@@ -16,29 +32,106 @@ interface Output {
     fun dragEnd()
     fun media(key: Media)
     fun status(active: Boolean)
+    /** 屏幕上的光标（小圆点）移到哪，显不显示。 */
+    fun pointer(x: Double, y: Double, visible: Boolean)
+    fun tap(x: Double, y: Double)
+    /** 以 (x, y) 为中心双指缩放，steps 格，正数放大。 */
+    fun pinch(x: Double, y: Double, steps: Int)
+    fun global(action: Global)
+    fun voice()
+    /** 前台是哪种场景：MAP 或 SCENE_OTHER。 */
+    fun scene(): String
 }
 
-class Controller(private val out: Output, var pixelsPerPalm: Double) {
-    private var dragging = false
+/** 最近一秒光标走过的位置，用来退回到大拇指动之前（电脑版 control.Trail）。 */
+class Trail {
+    private val rows = ArrayDeque<Pair<Double, DoubleArray>>()
 
-    fun handle(events: List<Event>) {
+    fun add(t: Double, pos: DoubleArray) {
+        rows.removeAll { t - it.first >= 1.0 }
+        rows.addLast(t to pos.copyOf())
+    }
+
+    fun at(t: Double): DoubleArray? {
+        if (rows.isEmpty()) return null
+        return rows.lastOrNull { it.first <= t }?.second ?: rows.first().second
+    }
+}
+
+class Controller(private val out: Output, var width: Double, var height: Double) {
+    var dragGain = DRAG_SCREENS * max(width, height)      // 手移动一个手掌，手指划过多少像素
+    private var dragging = false
+    private var dragScene = SCENE_OTHER
+    private var zoomRest = 0.0
+    private var windowAt = -1e9
+    private var active = false
+    var x = width / 2
+        private set
+    var y = height / 2
+        private set
+    private val trail = Trail()
+
+    fun handle(t: Double, events: List<Event>) {
         for (e in events) {
             when (e.name) {
-                START -> out.status(true)
+                START -> {
+                    active = true
+                    out.status(true)
+                    out.pointer(x, y, true)
+                }
                 STOP -> {
                     end()
+                    active = false
                     out.status(false)
+                    out.pointer(x, y, false)
                 }
                 DRAG_START -> {
                     end()
+                    dragScene = out.scene()
                     out.dragBegin()
                     dragging = true
                 }
-                SCROLL -> if (dragging) out.dragBy(e.x * pixelsPerPalm, e.y * pixelsPerPalm)
+                SCROLL -> if (dragging && dragScene != MAP) out.dragBy(e.x * dragGain, e.y * dragGain)
+                PAN -> if (dragging && dragScene == MAP) out.dragBy(e.x * dragGain, e.y * dragGain)
                 DRAG_END -> end()
+                ZOOM -> {
+                    end()
+                    zoomRest += e.x / ZOOM_STEP
+                    val steps = zoomRest.toInt()
+                    if (steps != 0) {
+                        zoomRest -= steps
+                        out.pinch(x, y, steps)
+                    }
+                }
+                MOVE -> {
+                    val gain = aimGain(e.z) * width
+                    x = min(max(x + e.x * gain, 0.0), width - 1)
+                    y = min(max(y + e.y * gain, 0.0), height - 1)
+                    trail.add(t, doubleArrayOf(x, y))
+                    out.pointer(x, y, active)
+                }
+                HOLD -> trail.at(e.x)?.let {
+                    x = it[0]
+                    y = it[1]
+                    trail.add(t, it)
+                    out.pointer(x, y, active)
+                }
+                CLICK -> out.tap(x, y)
+                NEXT_WINDOW, PREV_WINDOW, DESKTOP -> {
+                    // 电脑上挥到一边停住会一直切下一个窗口；手机上只有“回到上一个 App”，所以连续的只算第一下
+                    if (t - windowAt >= WINDOW_GAP) {
+                        out.global(when (e.name) {
+                            NEXT_WINDOW -> Global.LAST_APP
+                            PREV_WINDOW -> Global.BACK
+                            else -> Global.HOME
+                        })
+                    }
+                    windowAt = t
+                }
                 PAGE_NEXT -> out.media(Media.NEXT)
                 PAGE_PREV -> out.media(Media.PREVIOUS)
                 PLAY -> out.media(Media.PLAY_PAUSE)
+                VOICE -> out.voice()
             }
         }
     }
@@ -48,6 +141,19 @@ class Controller(private val out: Output, var pixelsPerPalm: Double) {
         if (dragging) {
             dragging = false
             out.dragEnd()
+        }
+    }
+
+    companion object {
+        const val DRAG_SCREENS = 0.5   // 手移动一个手掌，手指划过屏幕长边的几分之几。嫌慢就调大
+        const val AIM_SLOW = 0.16      // 食指慢慢动时，移动一个手掌，光标走屏幕宽度的几分之几（和电脑版一样）
+        const val AIM_FAST = 0.90
+        const val ZOOM_STEP = 0.25     // 两手拉开几分之几个手掌，缩放一格
+        const val WINDOW_GAP = 1.2     // 秒
+
+        fun aimGain(speed: Double): Double {
+            val k = min(max((speed - 0.4) / 3.0, 0.0), 1.0)
+            return AIM_SLOW + (AIM_FAST - AIM_SLOW) * k
         }
     }
 }
